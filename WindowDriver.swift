@@ -11,7 +11,7 @@ private let keyCodes: [String: CGKeyCode] = [
     "up": 126, "down": 125, "left": 123, "right": 124, "home": 115, "end": 119,
     "pageup": 116, "pagedown": 121, "cmd+a": 0, "cmd+f": 3, "cmd+w": 13
 ]
-private let usage = "windows | observe ID | display-frame DISPLAY_ID PID WINDOW_ID | display-ui DISPLAY_ID PID WINDOW_ID SESSION_NAME [REVISION] | ocr ID | watch ID SECONDS | read-message CHAT_ID MENU_ID | click ID X Y | context-menu ID X Y | focus-composer ID TITLE X Y | scroll ID X Y DELTA | text ID TEXT | key ID KEY | open-contacts"
+private let usage = "windows | observe ID | display-frame DISPLAY_ID PID WINDOW_ID | display-ui DISPLAY_ID PID WINDOW_ID SESSION_NAME [REVISION] | ocr ID | watch ID SECONDS | read-message CHAT_ID MENU_ID | click ID X Y | context-menu ID X Y | focus-composer ID TITLE X Y | scroll ID X Y DELTA | text ID TEXT | key ID KEY | open-contacts | attach-file ID TITLE PATH X Y DISPLAY_ID MAIN_ID SESSION_NAME"
 private func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
     var v: CFTypeRef?
     return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
@@ -377,6 +377,132 @@ private func text(_ value: String, to target: Target) throws {
     try sendKey(target,code:0,units:chunk)
 }
 
+private func attachFile(_ path: String, to target: Target, title: String, x: Double, y: Double,
+                        app: NSRunningApplication, displayID: CGDirectDisplayID, mainID: CGWindowID,
+                        sessionName: String) async throws -> [String: Any] {
+    _ = try validateDisplaySession(displayID, pid: target.pid, id: mainID, name: sessionName)
+    let display = CGDisplayBounds(displayID)
+    guard target.title == title, !["微信", "设置", "微信发起群聊", "消息阅读", "选择文件"].contains(title),
+          display.contains(target.frame) else {
+        throw DriverError("Open the named separate chat on the dedicated display before attaching a file.")
+    }
+    guard path.hasPrefix("/") else { throw DriverError("Use the absolute path of one local file.") }
+    let file = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+    let properties = try file.resourceValues(forKeys: [.isRegularFileKey, .isReadableKey, .fileSizeKey])
+    guard properties.isRegularFile == true, properties.isReadable == true, let bytes = properties.fileSize else {
+        throw DriverError("Select a readable regular file.")
+    }
+    func pickerRows() -> [[String: Any]] {
+        let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        return rows.filter {
+            $0[kCGWindowOwnerPID as String] as? pid_t == target.pid && $0[kCGWindowLayer as String] as? Int == 0 &&
+                $0[kCGWindowName as String] as? String == "选择文件"
+        }
+    }
+    func waitFor<T>(_ check: () -> T?) async throws -> T? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(3))
+        repeat {
+            if let result = check() { return result }
+            try await Task.sleep(for: .milliseconds(90))
+        } while clock.now < deadline
+        return nil
+    }
+    guard pickerRows().isEmpty, !Popup.list(target.pid).contains(where: { $0.visible }) else {
+        throw DriverError("Close the open WeChat picker or menu before attaching a file.")
+    }
+    let previousApp = NSWorkspace.shared.frontmostApplication
+    defer {
+        if let previousApp, previousApp.processIdentifier != target.pid, app.isActive {
+            _ = previousApp.activate()
+        }
+    }
+    try pointerInput(target, x: x, y: y)
+    guard let pickerID = try await waitFor({
+        let rows = pickerRows()
+        guard rows.count == 1, let pickerFrame = cgRect(rows[0]), display.contains(pickerFrame) else { return nil as CGWindowID? }
+        return rows[0][kCGWindowNumber as String] as? CGWindowID
+    }) else { throw DriverError("Could not find one file picker on the dedicated display.") }
+
+    // A background Open Panel can lack a focused AX window. Activate only after the picker opens.
+    if previousApp?.processIdentifier != target.pid {
+        guard app.activate() else { throw DriverError("Could not activate the WeChat file picker.") }
+    }
+    let helperID = "com.apple.appkit.xpc.openAndSavePanelService"
+    let helperPrefix = "/System/Library/Frameworks/AppKit.framework/"
+    func focused(_ root: AXUIElement, id: String) -> AXUIElement? {
+        guard let window = element(root, "AXFocusedWindow"), attr(window, "AXIdentifier") as? String == id else { return nil }
+        return window
+    }
+    func accessibilityFrame(_ w: AXUIElement) -> CGRect? {
+        guard let p = attr(w, "AXPosition"), let s = attr(w, "AXSize"),
+              CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        var origin = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(p as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(s as! AXValue, .cgSize, &size) else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+    func panel(_ root: AXUIElement) -> AXUIElement? {
+        guard let row = pickerRows().first(where: { $0[kCGWindowNumber as String] as? CGWindowID == pickerID }),
+              let bounds = cgRect(row), display.contains(bounds), let w = focused(root, id: "OpenPanel"),
+              let frame = accessibilityFrame(w), closeEnough(bounds, frame) else { return nil }
+        return w
+    }
+    guard let (helper, root) = try await waitFor({
+        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: helperID).compactMap { service -> (pid_t, AXUIElement)? in
+            guard let executable = service.executableURL?.path, executable.hasPrefix(helperPrefix),
+                  service.executableURL?.lastPathComponent == helperID else { return nil }
+            let ax = AXUIElementCreateApplication(service.processIdentifier)
+            AXUIElementSetMessagingTimeout(ax, 0.65)
+            return panel(ax) == nil ? nil : (service.processIdentifier, ax)
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }) else { throw DriverError("Could not match the WeChat picker to its macOS file chooser.") }
+
+    func pickerKey(_ key: CGKeyCode, flags: CGEventFlags = []) throws {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: key,
+                                      keyDown: down) else { throw DriverError("Could not create a file chooser key event.") }
+            event.flags = flags
+            event.postToPid(helper)
+        }
+    }
+    try pickerKey(5, flags: [.maskCommand, .maskShift])
+    guard let field = try await waitFor({
+        guard let dialog = focused(root, id: "GoToWindow"), let frame = accessibilityFrame(dialog),
+              display.contains(frame), let field = element(root, "AXFocusedUIElement"),
+              attr(field, "AXIdentifier") as? String == "PathTextField" else { return nil as AXUIElement? }
+        return field
+    }), AXUIElementSetAttributeValue(field, "AXValue" as CFString, file.path as CFString) == .success,
+       attr(field, "AXValue") as? String == file.path, focused(root, id: "GoToWindow") != nil else {
+        throw DriverError("Could not enter the path in the verified Go to Folder field.")
+    }
+    try pickerKey(36)
+    func selectedOpenButton() -> AXUIElement? {
+        guard let w = panel(root), let list = element(root, "AXFocusedUIElement"),
+              let selected = attr(list, "AXSelectedChildren") as? [AXUIElement],
+              let button = element(w, "AXDefaultButton"), attr(button, "AXIdentifier") as? String == "OKButton",
+              attr(button, "AXEnabled") as? Bool == true else { return nil }
+        let cells = selected.flatMap { [$0] + (attr($0, "AXChildren") as? [AXUIElement] ?? []) }
+        let urls = cells.compactMap { (attr($0, "AXURL") as? NSURL)?.filePathURL?.resolvingSymlinksInPath() }
+        return Set(urls) == [file] ? button : nil
+    }
+    guard try await waitFor(selectedOpenButton) != nil else {
+        throw DriverError("The picker did not select the exact requested file.")
+    }
+    _ = try validateDisplaySession(displayID, pid: target.pid, id: mainID, name: sessionName)
+    try target.validate(keyboard: false)
+    guard CGDisplayBounds(displayID) == display, let open = selectedOpenButton(),
+          AXUIElementPerformAction(open, "AXPress" as CFString) == .success else {
+        throw DriverError("Could not submit the selected file. Check the chat and picker before retrying.")
+    }
+    let closed: Bool? = try await waitFor {
+        pickerRows().contains { $0[kCGWindowNumber as String] as? CGWindowID == pickerID } ? nil : true
+    }
+    return ["fileName": file.lastPathComponent, "sizeBytes": bytes, "displayID": displayID,
+            "pickerClosed": closed == true, "submitted": true]
+}
+
 private func openContacts(_ pid: pid_t) async throws -> [String: Any] {
     let app = AXUIElementCreateApplication(pid)
     let title = "微信发起群聊"
@@ -481,12 +607,19 @@ private func openContacts(_ pid: pid_t) async throws -> [String: Any] {
             case ("watch",3):
                 guard let seconds = Int(args[2]), (1...15).contains(seconds) else { throw DriverError("watch duration must be 1–15 seconds.") }
                 return try await watchWindow(pid:pid,id:id,seconds:seconds)
-            case ("click",4),("context-menu",4),("focus-composer",5),("scroll",5),("text",3),("key",3),("focus-search",4): break
+            case ("click",4),("context-menu",4),("focus-composer",5),("scroll",5),("text",3),("key",3),("focus-search",4),("attach-file",9): break
             default: throw DriverError(usage)
             }
             guard AXIsProcessTrusted() else { throw DriverError("Accessibility permission is required.") }
             let target = try await Target(pid:pid,id:id,contextMenu:op == "context-menu" || op == "focus-composer")
-            if op == "focus-composer" {
+            if op == "attach-file" {
+                guard let x = Double(args[4]), (0...1).contains(x), let y = Double(args[5]), (0...1).contains(y) else {
+                    throw DriverError("x and y must be normalized coordinates of the file icon.")
+                }
+                guard let displayID = CGDirectDisplayID(args[6]), let mainID = CGWindowID(args[7]) else { throw DriverError(usage) }
+                outcome = try await attachFile(args[3], to: target, title: args[2], x: x, y: y, app: app,
+                                               displayID: displayID, mainID: mainID, sessionName: args[8])
+            } else if op == "focus-composer" {
                 guard let x = Double(args[3]), (0...1).contains(x), let y = Double(args[4]), (0...1).contains(y) else {
                     throw DriverError("x and y must be normalized window coordinates.")
                 }

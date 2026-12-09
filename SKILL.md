@@ -1,11 +1,17 @@
 ---
 name: wechat-cua
-description: Read WeChat chats and send direct messages on this Mac. Start with the dedicated low-resolution display and OCR.
+description: Read WeChat chats and send text or files on this Mac. Start with the dedicated low-resolution display and OCR.
 ---
 
 # WeChat direct chats
 
-Use only the `wechat-cua` MCP tools for this procedure.
+Use only the `wechat-cua` MCP tools for this procedure. Keep the dedicated display active until the task ends.
+
+## Sign in again
+
+1. If WeChat asks you to sign in again, click the sign-in button (`进入微信` or `登录`) when it is visible.
+2. If WeChat requires a QR scan, capture the current QR code and attach the image to this chat. Ask the user to scan it with WeChat on their phone.
+3. Wait for the user to finish signing in. Check that the main WeChat window is open before you resume.
 
 ## Open a direct chat
 
@@ -24,6 +30,14 @@ Use `open_contacts` only to select members for a group chat.
 3. Use `focus_composer` in that window. Call `type_text` with the exact message. Use `verify_draft` if you need to compare the selected draft.
 4. Call `key` with `return` once in that same window to send the message.
 5. Use `context_menu` on the new outgoing message. Call `read_message` with the chat window ID and menu window ID. Report success if the text matches. If the check fails, report the send action as submitted and the message as unverified.
+
+## Send and check a file
+
+1. Open the recipient's separate chat window on the dedicated display. Check the exact title and `onDedicatedDisplay`.
+2. Call `display_ui` to find the chat. Use `observe` on that window if you need to locate the folder icon.
+3. Call `attach_file` with the chat ID, exact title, absolute file path, and folder icon coordinates.
+4. Check that `pickerClosed` is true. Call `display_ui` to check the file name and size in the composer. If the file is missing, report the result and end the task.
+5. Click Send once. Call `display_ui` again. Check the file name and size in the new outgoing file card.
 
 ## End the task
 

@@ -16,8 +16,7 @@ NATIVE = Path(__file__).resolve().with_name("DisplayPlacement.swift")
 DIR = Path.home() / "Library/Application Support/wechat-cua"
 STATE = DIR / "display-session.json"
 HELP = """Usage: display-session start --extend-desktop | status | frame | ui [REVISION] | stop
-Normal WeChat automation uses the existing desktop. Manual start --extend-desktop creates
-an extended desktop sized to the current WeChat main window.
+start --extend-desktop creates a dedicated display sized to the WeChat main window.
 status reports on, off or needsCleanup. frame captures the active session display.
 stop restores the windows moved by the session and removes its virtual display.
 Start and stop may ask the Dock to reopen the running WeChat (open -g) when the main AX window is unavailable;
@@ -298,11 +297,12 @@ def main():
         print(HELP)
         return
     if args == ["start"]:
-        raise RuntimeError("微信使用现有桌面。请继续操作微信窗口；未创建扩展屏。")
+        raise RuntimeError("Run display-session start --extend-desktop to start the dedicated display.")
     conditional_stop = len(args) == 3 and args[:2] == ["stop", "--if-name"]
     ui = args[:1] == ["ui"] and (len(args) == 1 or (len(args) == 2 and re.fullmatch(r"[0-9a-f]{64}", args[1])))
     detach = len(args) == 3 and args[0] == "detach-chat" and args[2].isdecimal()
-    if args not in (["start", "--extend-desktop"], ["stop"], ["status"], ["frame"]) and not (conditional_stop or ui or detach):
+    attach = len(args) == 7 and args[0] == "attach-file"
+    if args not in (["start", "--extend-desktop"], ["stop"], ["status"], ["frame"]) and not (conditional_stop or ui or detach or attach):
         raise RuntimeError(HELP)
     if args == ["status"] and not DIR.exists():
         print(json.dumps(status(None)))
@@ -320,6 +320,12 @@ def main():
             return
         if detach:
             print(json.dumps(detach_chat(state, args[1], args[2]), ensure_ascii=False))
+            return
+        if attach:
+            if not state or state["name"] != args[1] or state.get("phase") != "on":
+                raise RuntimeError("The dedicated display session ended. Call display_start again.")
+            print(command([str(NATIVE.with_name("window-driver")), args[0], *args[2:], state["displayID"],
+                           str(state["window"]["id"]), state["name"]], timeout=35))
             return
         if args == ["frame"] or ui:
             live = status(state)

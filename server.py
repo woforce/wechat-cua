@@ -16,6 +16,7 @@ DISPLAY_COMMANDS = {
     "display_ui": ["ui"],
     "display_status": ["status"],
     "display_stop": ["stop"],
+    "attach_file": ["attach-file"],
 }
 READ_ONLY = {"windows", "observe", "ocr", "watch", "display_frame", "display_status", "display_ui"}
 VERSIONS = ("2025-11-25", "2025-06-18")
@@ -80,6 +81,10 @@ TOOLS = {
                        "If the menu identifies the editor, dismiss it and click that same point. "
                        "Pass normalized chat coordinates. Verify the draft after typing.",
                        {"window_id": WINDOW, "title": TEXT, "x": COORD, "y": COORD}),
+    "attach_file": ("Select one local file for a named separate chat on the dedicated display. "
+                    "Pass the coordinates of the chat's folder icon and the file's absolute path. "
+                    "When pickerClosed is true, call display_ui to check the composer before clicking Send.",
+                    {"window_id": WINDOW, "title": TEXT, "path": TEXT, "x": COORD, "y": COORD}),
     "verify_draft": ("Compare the editor's already selected text with the expected draft in a named chat. "
                      "Temporarily uses the system clipboard only if it starts empty.",
                      {"window_id": WINDOW, "title": TEXT, "expected": TEXT}),
@@ -207,21 +212,26 @@ def tool_call(params, session):
             session["display_target"] = (state["windowID"], state["displayID"], state["name"])
             return {"content": [text_block(state)]}
         command = {"type_text": "text", "open_contacts": "open-contacts", "context_menu": "context-menu",
-                   "focus_composer": "focus-composer", "read_message": "read-message"}.get(name, name)
+                   "focus_composer": "focus-composer",
+                   "read_message": "read-message"}.get(name, name)
         display_target = session.get("display_target")
         if name == "key" and args["key"].lower() == "cmd+f" and display_target and args["window_id"] == display_target[0]:
             command = "focus-search"
         prefix = [str(DRIVER), command]
         if name in DISPLAY_COMMANDS:
             prefix = [str(DISPLAY_SESSION), *DISPLAY_COMMANDS[name]]
+            if name == "attach_file":
+                if not display_target:
+                    raise ValueError("Call display_start before attaching a file.")
+                prefix.append(display_target[2])
         elif name in ("verify_draft", "verify_outgoing"):
             prefix = [str(DRIVER.with_name("verify-menu-copy.swift"))]
             if name == "verify_draft":
                 prefix.append("--draft")
         # Allow the native watch interval plus process startup and JSON serialization.
         timeout = args["seconds"] + 2 if name == "watch" else 40
-        # The display manager bounds each native call and can roll back a partial switch.
-        if name == "display_stop":
+        # Let the display manager own the timeout of operations that hold its lock.
+        if name in ("display_stop", "attach_file"):
             timeout = None
         if name == "display_ui":
             timeout = 60
