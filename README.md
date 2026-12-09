@@ -103,4 +103,4 @@ The full step-by-step procedure is in [`SKILL.md`](./SKILL.md).
 
 ## Screen capture compatibility
 
-If the WeChat main window is omitted by screen APIs while it is clearly visible, see [`DISPLAY_SHARING.md`](./DISPLAY_SHARING.md). It documents a local screen-sharing compatibility setup used on this machine.
+If the WeChat main window becomes transparent — still visible to the eye, but missing from screenshots and ScreenCaptureKit captures — see [`DISPLAY_SHARING.md`](./DISPLAY_SHARING.md). It documents a local screen-sharing compatibility setup used on this machine.

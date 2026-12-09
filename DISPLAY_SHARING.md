@@ -1,6 +1,6 @@
 # Screen-readable windows on this Mac
 
-Some apps decide at runtime whether their windows are shareable. When that flag is off, the screen APIs still work normally, but the app's own windows are omitted. This is a small local compatibility layer that restores normal sharing for the main WeChat window on this Mac.
+Some apps decide at runtime whether their windows are shareable. When that flag is off, the window can remain visible on screen, but screenshots and ScreenCaptureKit captures show it as transparent or omit it. This is a small local compatibility layer that restores normal sharing for the main WeChat window on this Mac.
 
 Use this only on your own machine, with the account you are allowed to operate.
 
@@ -10,7 +10,7 @@ Use this only on your own machine, with the account you are allowed to operate.
 2. Adds one `LC_LOAD_DYLIB` entry to `Contents/Resources/wechat.dylib`.
 3. Waits for `NSApplicationDidFinishLaunchingNotification`.
 4. When a window asks for `NSWindowSharingNone`, it changes it back to `NSWindowSharingReadWrite`.
-5. This makes the main window visible again to ScreenCaptureKit, OCR, and existing CUA tooling.
+5. This makes the main window appear again in screenshots, ScreenCaptureKit captures, OCR, and existing CUA tooling.
 
 ## How to set it up
 
@@ -46,7 +46,7 @@ The app is now ad-hoc signed. Finder and Gatekeeper may refuse to open it direct
 
 - `open -a WeChat` starts normally.
 - `window-driver windows` shows `sharingState: 1` for the main window.
-- `window-driver observe <window-id>` returns a real image, not a blank or wallpaper-only frame.
+- `window-driver observe <window-id>` returns a real image, not a transparent or wallpaper-only frame.
 - `window-driver ocr <window-id>` can read chat names.
 
 ## How to undo
