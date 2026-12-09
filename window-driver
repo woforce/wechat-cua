@@ -1,0 +1,30 @@
+#!/usr/bin/python3
+"""Build the Swift driver on first use; execute the cached binary."""
+import fcntl
+import hashlib
+import os
+import platform
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+root = Path(__file__).resolve().parent
+sources = [root / name for name in ("WindowDriver.swift", "WindowCapture.swift", "DisplayUIInput.swift",
+                                    "UIRecognition.swift", "DisplayUI.swift")]
+cache = Path.home() / "Library/Caches/wechat-cua/window-driver"
+cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+binary = cache / "window-driver"
+stamp = cache / "build-id"
+target = platform.machine() + "-apple-macos14.0"
+with (cache / "build.lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    digest = hashlib.sha256(target.encode() + b"".join(p.read_bytes() for p in sources)).hexdigest()
+    if not binary.is_file() or not stamp.is_file() or stamp.read_text() != digest:
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            staged = Path(tmp) / "window-driver"
+            subprocess.run(["/usr/bin/xcrun", "swiftc", "-O", "-target", target,
+                            *map(str, sources), "-o", str(staged)], check=True)
+            os.replace(staged, binary)
+            stamp.write_text(digest)
+os.execv(binary, [str(binary), *sys.argv[1:]])

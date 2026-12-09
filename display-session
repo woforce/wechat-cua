@@ -1,0 +1,364 @@
+#!/usr/bin/python3
+"""Manage one named BetterDisplay extended display for the running WeChat."""
+import fcntl
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+BD = "/Applications/BetterDisplay.app/Contents/MacOS/BetterDisplay"
+NATIVE = Path(__file__).resolve().with_name("DisplayPlacement.swift")
+DIR = Path.home() / "Library/Application Support/wechat-cua"
+STATE = DIR / "display-session.json"
+HELP = """Usage: display-session start --extend-desktop | status | frame | ui [REVISION] | stop
+Normal WeChat automation uses the existing desktop. Manual start --extend-desktop creates
+an extended desktop sized to the current WeChat main window.
+status reports on, off or needsCleanup. frame captures the active session display.
+stop restores the windows moved by the session and removes its virtual display.
+Start and stop may ask the Dock to reopen the running WeChat (open -g) when the main AX window is unavailable;
+WeChat may briefly come forward. The previous app is restored only if WeChat still owns focus.
+Adding or removing a screen changes the macOS display layout. Existing mirrors are checked.
+"""
+
+
+def command(argv, timeout=20):
+    p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+    if p.returncode:
+        raise RuntimeError(p.stderr.strip() or p.stdout.strip() or f"{Path(argv[0]).name} exited {p.returncode}")
+    return p.stdout.strip()
+
+
+def native(*args):
+    return json.loads(command(["/usr/bin/swift", str(NATIVE), *map(str, args)]))
+
+
+def bd(*args):
+    return command([BD, *args])
+
+
+def records(raw):
+    # The CLI emits comma-separated objects for multiple devices on 5.3.3.
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError:
+        result = json.loads("[" + raw + "]")
+    return result if isinstance(result, list) else [result]
+
+
+def definition(state):
+    name = state["name"]
+    if not re.fullmatch(r"WeChat-CUA-[0-9a-f]{32}", name):
+        raise ValueError("Invalid virtual display session name.")
+    matches = [r for r in records(bd("get", "-identifiers")) if r.get("name") == name]
+    if not matches:
+        return None
+    rows = records(bd("get", "-name=" + name, "-objectType=virtualScreen", "-identifiers"))
+    if len(matches) != 1 or len(rows) != 1 or rows[0].get("name") != name or rows[0].get("deviceType", "").lower() != "virtualscreen":
+        raise RuntimeError("The display name no longer identifies one virtual screen definition.")
+    row = rows[0]
+    tag = str(row.get("tagID (VirtualScreen)", row.get("tagID", "")))
+    if not tag.isdecimal() or state.get("tag") not in (None, tag):
+        raise RuntimeError("The saved display identity has changed; no deletion was attempted.")
+    return row, tag
+
+
+def selectors(state):
+    return ["-name=" + state["name"], "-tagID=" + state["tag"], "-objectType=virtualScreen"]
+
+
+def save(state):
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state))
+    os.replace(tmp, STATE)
+
+
+def move(state, x, y):
+    w = state["window"]
+    title = [w["title"]] if "title" in w else []
+    return native("move", w["pid"], w["id"], x, y, *title)
+
+
+def extended(displays, did):
+    screen = displays.get(did)
+    return (screen and screen["active"] and not screen["builtin"] and not screen["main"]
+            and not screen["mirror"] and not any(str(d["mirror"]) == did for d in displays.values()))
+
+
+def display_info(state, displays):
+    did = state["displayID"]
+    s = displays[did]
+    left, top = s["x"], s["y"]
+    right, bottom = left + s["w"], top + s["h"]
+    edge = 0
+    for other, d in displays.items():
+        if other == did or not d["active"]:
+            continue
+        dx, dy = d["x"], d["y"]
+        dx2, dy2 = dx + d["w"], dy + d["h"]
+        if left == dx2 or right == dx:
+            edge += max(0, min(bottom, dy2) - max(top, dy))
+        if top == dy2 or bottom == dy:
+            edge += max(0, min(right, dx2) - max(left, dx))
+    return {"active": True, "status": "on", "name": state["name"], "displayID": did,
+            "windowID": state["window"]["id"], "bounds": {k:s[k] for k in ("x", "y", "w", "h")},
+            "pixelWidth": s["pixelWidth"], "pixelHeight": s["pixelHeight"],
+            "sharedEdgePoints": edge}
+
+
+def status(state):
+    if state is None:
+        return {"active": False, "status": "off"}
+    did = state.get("displayID")
+    if did and state.get("phase") == "on":
+        device = definition(state)
+        if device and str(device[0].get("displayID")) == did:
+            displays = native("topology")
+            if extended(displays, did):
+                w = native("locate", state["window"]["pid"], state["window"]["id"])
+                s = displays[did]
+                if (not w.get("closed") and w["x"] >= s["x"] and w["y"] >= s["y"]
+                        and w["x"]+w["w"] <= s["x"]+s["w"] and w["y"]+w["h"] <= s["y"]+s["h"]):
+                    return display_info(state, displays)
+    return {"active": False, "status": "needsCleanup", "name": state["name"]}
+
+
+def window_source(window, topology):
+    x, y = window["x"] + window["w"] / 2, window["y"] + window["h"] / 2
+    for did, screen in topology.items():
+        if (screen["active"] and screen["x"] <= x < screen["x"] + screen["w"]
+                and screen["y"] <= y < screen["y"] + screen["h"]):
+            return {"id": did, "dx": window["x"] - screen["x"], "dy": window["y"] - screen["y"]}
+    return None
+
+
+def source_position(state):
+    window = state["window"]
+    source = state.get("source")
+    if source:
+        displays = native("topology")
+        screen = displays.get(source["id"])
+        if screen and screen["active"]:
+            return screen["x"] + source["dx"], screen["y"] + source["dy"]
+        # The original monitor may have been unplugged. Keep the window on an available desktop.
+        main = next((d for d in displays.values() if d["main"]), None)
+        if main is None:
+            raise RuntimeError("No desktop is currently available for restoring the WeChat window.")
+        return (main["x"] + min(max(0, source["dx"]), max(0, main["w"] - window["w"])),
+                main["y"] + min(max(0, source["dy"]), max(0, main["h"] - window["h"])))
+    return window["x"], window["y"]
+
+
+def cleanup(state):
+    # Older journals have no phase or display ID and can still be stopped by name and tag.
+    state["phase"] = "stopping"
+    save(state)
+    moved = ([state] if state.get("mightHaveMoved") else []) + state.get("movedChats", [])
+    for entry in moved:
+        try:
+            move(entry, *source_position(entry))
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            pass  # Disconnecting can make an inaccessible AX window available again.
+    selected = definition(state)
+    if selected:
+        row, state["tag"] = selected
+        save(state)
+        if str(row.get("displayID", "0")) not in ("", "0"):
+            bd("set", *selectors(state), "-connected=off")
+        if definition(state):
+            bd("discard", *selectors(state))
+        if definition(state):
+            raise RuntimeError("The virtual screen still exists. Run stop to retry.")
+    # WindowServer can reposition windows during disconnect. Verify against the final topology.
+    for entry in moved:
+        move(entry, *source_position(entry))
+    STATE.unlink()
+
+
+def start(state):
+    if state:
+        live = status(state)
+        if live["active"]:
+            return {**live, "created": False}
+        cleanup(state)
+    topology = native("topology")
+    window = native("main")
+    state = {"name":"WeChat-CUA-" + uuid.uuid4().hex, "window":window, "phase":"starting"}
+    # Remember the original monitor as well as its global coordinates. Adding a display can shift origins.
+    state["source"] = window_source(window, topology)
+    if definition(state):
+        raise RuntimeError("Generated display name already exists.")
+    # Journal before create/connect: both may cause macOS to reposition windows.
+    state["mightHaveMoved"] = True
+    save(state)
+    try:
+        # Reserve the current desktop's menu/Dock insets so WeChat fits the usable area.
+        source_id = state["source"]["id"] if state["source"] else next(k for k,v in topology.items() if v["main"])
+        source_screen, source_area = topology[source_id], native("work-area", source_id)
+        width = math.ceil((window["w"] + source_screen["w"] - source_area["w"]) / 16) * 16
+        height = math.ceil((window["h"] + max(32, source_screen["h"] - source_area["h"])) / 16) * 16
+        resolution = f"{width}x{height}"
+        bd("create", "-type=VirtualScreen", "-virtualScreenName=" + state["name"],
+           "-useResolutionList=on", "-resolutionList=" + resolution, "-virtualScreenHiDPI=off")
+        selected = definition(state)
+        if not selected:
+            raise RuntimeError("BetterDisplay did not create the named definition.")
+        _, state["tag"] = selected
+        save(state)
+        bd("set", *selectors(state), "-connected=on")
+        for _ in range(10):
+            # The saved definition and the connected display record are distinct CLI objects.
+            linked = [r for r in records(bd("get", "-identifiers")) if r.get("name") == state["name"]
+                      and str(r.get("tagID (VirtualScreen)", r.get("tagID", ""))) == state["tag"]]
+            displays = native("topology")
+            did = str(linked[0].get("displayID", "")) if len(linked) == 1 else ""
+            if did and did not in topology and did in displays:
+                break
+            time.sleep(0.15)
+        else:
+            raise RuntimeError("Could not verify a new online display belonging to this definition.")
+        if any(displays.get(k) != v for k,v in topology.items()) or not extended(displays, did):
+            raise RuntimeError("Existing mirror membership or main display changed, or new display is mirrored.")
+        if (displays[did]["w"], displays[did]["h"], displays[did]["pixelWidth"], displays[did]["pixelHeight"]) != (width, height, width, height):
+            bd("set", "-displayID=" + did, "-name=" + state["name"], "-objectType=display",
+               "-resolution=" + resolution, "-hiDPI=off")
+        # Join one point at the outermost lower-right edge to limit accidental pointer travel.
+        anchor = max((d for d in topology.values() if d["active"]),
+                     key=lambda d: (d["x"] + d["w"], d["y"] + d["h"]))
+        native("place-screen", did, round(anchor["x"] + anchor["w"]), round(anchor["y"] + anchor["h"] - 1))
+        displays = native("topology")
+        if any(displays.get(k) != v for k,v in topology.items()) or not extended(displays, did):
+            raise RuntimeError("The existing display layout changed during virtual screen placement.")
+        screen = displays[did]
+        if (screen["w"], screen["h"], screen["pixelWidth"], screen["pixelHeight"]) != (width, height, width, height):
+            raise RuntimeError(f"The virtual screen did not switch to the requested {resolution} LoDPI mode.")
+        area = native("work-area", did)
+        if area["w"] < window["w"] or area["h"] < window["h"]:
+            raise RuntimeError(f"Virtual work area {area} cannot fit {window['w']} × {window['h']}.")
+        x = round(area["x"] + (area["w"] - window["w"]) / 2)
+        y = round(area["y"] + (area["h"] - window["h"]) / 2)
+        if native("move-onto", window["pid"], window["id"], x, y, did).get("closed"):
+            raise RuntimeError("The original WeChat window closed.")
+        state["phase"] = "on"
+        state["displayID"] = did
+        save(state)
+        return {**display_info(state, displays), "created": True}
+    except BaseException as original:
+        try:
+            cleanup(state)
+        except Exception as rollback:
+            raise RuntimeError(f"{original}; cleanup is pending: {rollback}. Run display-session stop.") from original
+        raise
+
+
+def detach_chat(state, name, menu_id):
+    if not state or state["name"] != name or state.get("phase") != "on":
+        raise RuntimeError("The dedicated display session ended. Call display_start again.")
+    did = state["displayID"]
+    opened = json.loads(command([str(NATIVE.with_name("window-driver")), "detach-chat",
+                                 str(state["window"]["id"]), menu_id, did, name]))
+    window = opened["window"]
+    result = {"submitted": True, "effectVerified": True, "detachedWindow": window,
+              "cursorPositionChanged": opened["cursorPositionChanged"]}
+    window["onDedicatedDisplay"] = False
+    try:
+        topology = native("topology")
+        if not extended(topology, did):
+            raise RuntimeError("The dedicated display disconnected while opening the chat.")
+        screen = topology[did]
+        if (screen["x"] <= window["x"] and window["x"] + window["w"] <= screen["x"] + screen["w"]
+                and screen["y"] <= window["y"] and window["y"] + window["h"] <= screen["y"] + screen["h"]):
+            window["onDedicatedDisplay"] = True
+            return result
+        area = native("work-area", did)
+        if window["w"] > area["w"] or window["h"] > area["h"]:
+            raise RuntimeError("The detached chat is larger than the dedicated display's work area.")
+        moved = state.setdefault("movedChats", [])
+        if not any(entry["window"]["id"] == window["id"] for entry in moved):
+            moved.append({"window": dict(window), "source": window_source(window, topology)})
+            save(state)
+        x = round(area["x"] + (area["w"] - window["w"]) / 2)
+        y = round(area["y"] + (area["h"] - window["h"]) / 2)
+        placed = native("move-onto", window["pid"], window["id"], x, y, did, window["title"])
+        if placed.get("closed"):
+            raise RuntimeError("The detached chat closed before it could be moved.")
+        window.update(x=placed["x"], y=placed["y"], onDedicatedDisplay=True)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        result["placementError"] = str(exc)
+    return result
+
+
+def main():
+    args = sys.argv[1:]
+    if args in ([], ["--help"], ["help"], ["-h"]):
+        print(HELP)
+        return
+    if args == ["start"]:
+        raise RuntimeError("微信使用现有桌面。请继续操作微信窗口；未创建扩展屏。")
+    conditional_stop = len(args) == 3 and args[:2] == ["stop", "--if-name"]
+    ui = args[:1] == ["ui"] and (len(args) == 1 or (len(args) == 2 and re.fullmatch(r"[0-9a-f]{64}", args[1])))
+    detach = len(args) == 3 and args[0] == "detach-chat" and args[2].isdecimal()
+    if args not in (["start", "--extend-desktop"], ["stop"], ["status"], ["frame"]) and not (conditional_stop or ui or detach):
+        raise RuntimeError(HELP)
+    if args == ["status"] and not DIR.exists():
+        print(json.dumps(status(None)))
+        return
+    os.umask(0o077)
+    DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (DIR / "display-session.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads(STATE.read_text()) if STATE.exists() else None
+        if conditional_stop and state is not None and state["name"] != args[2]:
+            print(json.dumps({"skipped":True}))
+            return
+        if args == ["status"] or (args[0] == "stop" and state is None):
+            print(json.dumps(status(state)))
+            return
+        if detach:
+            print(json.dumps(detach_chat(state, args[1], args[2]), ensure_ascii=False))
+            return
+        if args == ["frame"] or ui:
+            live = status(state)
+            if not live["active"]:
+                raise RuntimeError("The capture display is " + live["status"] + ".")
+            w = state["window"]
+            if ui:
+                # Other clients can close the screen during a long poll. The native reader
+                # validates the unique session name again before delivering any result.
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                print(command([str(NATIVE.with_name("window-driver")), "display-ui", live["displayID"],
+                               str(w["pid"]), str(w["id"]), state["name"], *args[1:]], timeout=50))
+                return
+            print(command([str(NATIVE.with_name("window-driver")), "display-frame",
+                           live["displayID"], str(w["pid"]), str(w["id"])]))
+            return
+        foreground = native("foreground")["pid"]
+        focus_warning = None
+        try:
+            if sys.argv[1] == "start":
+                result = start(state)
+            else:
+                cleanup(state)
+                result = status(None)
+        finally:
+            if foreground:
+                try:
+                    native("restore-focus", foreground)
+                except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                    focus_warning = str(exc)
+        if focus_warning:
+            result["focusWarning"] = focus_warning
+        if args[0] == "start":
+            result["foregroundBefore"] = foreground
+        print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc))

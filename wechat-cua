@@ -1,0 +1,91 @@
+#!/usr/bin/swift
+import AppKit
+import ApplicationServices
+
+let pickerTitle = "微信发起群聊"
+let bundleID = "com.tencent.xinWeChat"
+func json(_ value: [String: Any]) throws {
+    let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+    print(String(decoding: data, as: UTF8.self))
+}
+
+struct Window {
+    let id: CGWindowID
+    let pid: pid_t
+    let name: String
+    let layer: Int
+    let sharing: Int?
+    let frame: CGRect
+    let onScreen: Bool
+    init?(_ item: [String: Any]) {
+        guard let id = item[kCGWindowNumber as String] as? CGWindowID,
+              let pid = item[kCGWindowOwnerPID as String] as? pid_t,
+              let layer = item[kCGWindowLayer as String] as? Int,
+              let b = item[kCGWindowBounds as String] as? [String: CGFloat],
+              let x = b["X"], let y = b["Y"], let w = b["Width"], let h = b["Height"] else { return nil }
+        self.id = id; self.pid = pid; self.layer = layer
+        onScreen = item[kCGWindowIsOnscreen as String] as? Bool ?? false
+        name = item[kCGWindowName as String] as? String ?? ""
+        sharing = item[kCGWindowSharingState as String] as? Int
+        frame = CGRect(x: x, y: y, width: w, height: h)
+    }
+    var isPicker: Bool { name == pickerTitle && layer == 101 }
+}
+func windows(all: Bool = false) -> [Window] {
+    let options: CGWindowListOption = all ? .optionAll : .optionOnScreenOnly
+    let items = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+    return items.compactMap(Window.init)
+}
+func ax(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+    return value
+}
+func children(_ el: AXUIElement) -> [AXUIElement] { ax(el, "AXChildren") as? [AXUIElement] ?? [] }
+func doctor(_ app: NSRunningApplication?) throws {
+    var result: [String: Any] = [
+        "running": app != nil, "accessibility": AXIsProcessTrusted(),
+        "screenRecording": CGPreflightScreenCaptureAccess()
+    ]
+    if let app {
+        let all = windows(all: true).filter { $0.pid == app.processIdentifier }
+        if let url = app.bundleURL, let info = Bundle(url:url)?.infoDictionary {
+            result["build"] = info["CFBundleVersion"]
+            result["version"] = info["CFBundleShortVersionString"]
+        }
+        let own = all.filter(\.onScreen)
+        result["wechatPID"] = app.processIdentifier
+        result["foregroundPID"] = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        result["wechatHidden"] = app.isHidden
+        result["windows"] = all.filter { $0.isPicker || ($0.layer == 0 && $0.name == "微信") }.map { w -> [String: Any] in
+            ["kind": w.isPicker ? "picker" : "main", "id": w.id, "layer": w.layer, "onScreen": w.onScreen,
+             "sharing": w.sharing as Any? ?? NSNull(), "bounds": [w.frame.minX,w.frame.minY,w.frame.width,w.frame.height]]
+        }
+        result["mainWindowSharingState"] = own.first { $0.layer == 0 && $0.name == "微信" }?.sharing as Any? ?? NSNull()
+        result["pickerVisible"] = own.contains { $0.isPicker }
+        if AXIsProcessTrusted() {
+            let root = AXUIElementCreateApplication(app.processIdentifier)
+            let ws = ax(root,"AXWindows") as? [AXUIElement] ?? []
+            result["axWindowCount"] = ws.count
+            if let main = ws.first(where: { ax($0,"AXTitle") as? String == "微信" }) {
+                var stack = [main], seen = Set<AXUIElement>()
+                while let el = stack.popLast(), seen.count < 2000 {
+                    if seen.insert(el).inserted { stack += children(el) }
+                }
+                result["mainAXNodesUpTo2000"] = seen.count
+            }
+        }
+    }
+    try json(result)
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+if args == ["doctor"] {
+    let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+        $0.bundleURL?.path == "/Applications/WeChat.app"
+    }
+    try doctor(app)
+} else {
+    print("wechat-cua doctor 检查微信与系统权限。可用的窗口操作见同目录 window-driver --help，收发流程见 SKILL.md。")
+    exit(args.isEmpty || args == ["--help"] ? 0 : 1)
+}

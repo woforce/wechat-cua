@@ -1,0 +1,5 @@
+WeChat.bin.*
+WeChatCodeResources.*
+wechat.dylib*
+*.bak
+.DS_Store
