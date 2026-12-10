@@ -109,7 +109,7 @@ If the WeChat main window becomes transparent — still visible to the eye, but 
 
 The bundled [`wx-cli-again`](https://github.com/jackwener/wx-cli-again) submodule is the preferred way to read local WeChat messages and search chat history. It is a local-data CLI rather than a screen-automation tool.
 
-If `wx-cli-again` is not installed, build and install it from the submodule before attempting a read task:
+If `wx-cli-again` is not installed, build and install it from the submodule before attempting a read task. See [`WX_CLI_AGAIN.md`](./WX_CLI_AGAIN.md) for the authoritative source. Its internal upstream docs may still point to `botiverse/wx-cli`; ignore that path here.
 
 ```sh
 cd "$HOME/.codex/skills/wechat-cua/third_party/wx-cli-again"
