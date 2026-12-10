@@ -5,7 +5,7 @@ description: Read WeChat chats and send text or files on this Mac. Start with th
 
 # WeChat direct chats
 
-Use only the `wechat-cua` MCP tools for this procedure. Keep the dedicated display active until the task ends.
+For reading local messages, prefer the bundled `wx-cli-again` skill. Use `wechat-cua` for actions that skill cannot complete, such as sending text or files. Keep the dedicated display active until a `wechat-cua` task ends.
 
 ## Sign in again
 

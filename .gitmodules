@@ -1,0 +1,3 @@
+[submodule "third_party/wx-cli-again"]
+	path = third_party/wx-cli-again
+	url = https://github.com/jackwener/wx-cli-again.git

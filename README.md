@@ -39,18 +39,18 @@ xcode-select --install
 
 Install [BetterDisplay](https://betterdisplay.pro/) and keep it running. The local driver uses its command-line interface to create and remove the dedicated virtual display.
 
-Clone this repository into your Codex skills directory:
+Clone this repository into your Codex skills directory, including its submodule:
 
 ```sh
 mkdir -p ~/.codex/skills
-git clone https://github.com/woforce/wechat-cua.git ~/.codex/skills/wechat-cua
+git clone --recurse-submodules https://github.com/woforce/wechat-cua.git ~/.codex/skills/wechat-cua
 ```
 
 If you already cloned it, update it instead:
 
 ```sh
 cd ~/.codex/skills/wechat-cua
-git pull
+git pull --recurse-submodules
 ```
 
 The skill is read from:
@@ -104,3 +104,20 @@ The full step-by-step procedure is in [`SKILL.md`](./SKILL.md).
 ## Screen capture compatibility
 
 If the WeChat main window becomes transparent — still visible to the eye, but missing from screenshots and ScreenCaptureKit captures — see [`DISPLAY_SHARING.md`](./DISPLAY_SHARING.md). It documents a local screen-sharing compatibility setup used on this machine.
+
+## Read messages with wx-cli-again
+
+The bundled [`wx-cli-again`](https://github.com/jackwener/wx-cli-again) submodule is the preferred way to read local WeChat messages and search chat history. It is a local-data CLI rather than a screen-automation tool.
+
+For agents, route tasks like this:
+
+1. Use `wx-cli-again` first for message reading, history search, new-message monitoring, and exports.
+2. Use `wechat-cua` for operations that `wx-cli-again` cannot complete, such as sending text, sending files, opening a chat, or reading live UI state.
+3. Keep the user informed if a read task has to fall back from `wx-cli-again` to `wechat-cua`.
+
+If you cloned without submodules, initialize it with:
+
+```sh
+cd ~/.codex/skills/wechat-cua
+git submodule update --init --recursive
+```
