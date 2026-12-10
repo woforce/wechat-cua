@@ -1,6 +1,6 @@
-# wx-cli-again install source
+# wx-cli-again reference checkout
 
-`third_party/wx-cli-again` is the authoritative build checkout for this skill. Its internal `SKILL.md` and README may still carry upstream instructions that point to `botiverse/wx-cli`. For this workspace, ignore that install path.
+`third_party/wx-cli-again` is kept as a reference checkout. The active reader on this setup is now `wechat-cli`; see [`WECHAT_CLI.md`](./WECHAT_CLI.md). Its internal docs may still carry upstream instructions that point to `botiverse/wx-cli`; do not use those as the active install path.
 
 Build and install from this local submodule instead:
 

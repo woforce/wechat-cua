@@ -5,7 +5,7 @@ description: Read WeChat chats and send text or files on this Mac. Start with th
 
 # WeChat direct chats
 
-For reading local messages, prefer the bundled `wx-cli-again` skill. If it is not installed, install it from the local submodule using [`WX_CLI_AGAIN.md`](./WX_CLI_AGAIN.md); do not follow upstream instructions that point to `botiverse/wx-cli`. For WeChat 4.2.0 database-access setup, follow [`version_support/4.2.0/README.md`](./version_support/4.2.0/README.md). Use `wechat-cua` for actions that skill cannot complete, such as sending text or files. Keep the dedicated display active until a `wechat-cua` task ends.
+For reading local messages, use the active `wechat-cli` reader documented in [`WECHAT_CLI.md`](./WECHAT_CLI.md). Do not call the old `wx` binary for reads unless you have confirmed it points to that reader. For WeChat 4.2.0 database-access setup, follow [`version_support/4.2.0/README.md`](./version_support/4.2.0/README.md). Use `wechat-cua` for actions `wechat-cli` cannot complete, such as sending text or files. Keep the dedicated display active until a `wechat-cua` task ends.
 
 ## Sign in again
 

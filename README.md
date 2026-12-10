@@ -105,31 +105,28 @@ The full step-by-step procedure is in [`SKILL.md`](./SKILL.md).
 
 If the WeChat main window becomes transparent — still visible to the eye, but missing from screenshots and ScreenCaptureKit captures — see [`DISPLAY_SHARING.md`](./DISPLAY_SHARING.md). It documents a local screen-sharing compatibility setup used on this machine.
 
-## Read messages with wx-cli-again
+## Read messages with wechat-cli
 
-For the verified WeChat 4.2.0 setup, including database-access preparation and repository links, see [`version_support/4.2.0/README.md`](./version_support/4.2.0/README.md).
+The active reader is `wechat-cli` from [`r266-tech/wx-cli`](https://github.com/r266-tech/wx-cli). It is bundled as `third_party/wx-cli`; the verified source is pinned to [`795071fa0591da5fc2c6ab94a70f22ccd93ef06c`](https://github.com/r266-tech/wx-cli/commit/795071fa0591da5fc2c6ab94a70f22ccd93ef06c).
 
-The bundled [`wx-cli-again`](https://github.com/jackwener/wx-cli-again) submodule is the preferred way to read local WeChat messages and search chat history. It is a local-data CLI rather than a screen-automation tool.
-
-If `wx-cli-again` is not installed, build and install it from the submodule before attempting a read task. See [`WX_CLI_AGAIN.md`](./WX_CLI_AGAIN.md) for the authoritative source. Its internal upstream docs may still point to `botiverse/wx-cli`; ignore that path here.
+Use this reader for chat history, search, timelines, message monitoring, and exports. The expected command is `$HOME/.local/bin/wechat-cli`; verify it with:
 
 ```sh
-cd "$HOME/.codex/skills/wechat-cua/third_party/wx-cli-again"
-cargo build --release
-mkdir -p "$HOME/.local/bin"
-cp target/release/wx "$HOME/.local/bin/wx"
-wx --version
+wechat-cli --version
+wechat-cli status
 ```
 
-For agents, route tasks like this:
+The tested reader is `2.0.1-rc.5` at commit `795071fa0591da5fc2c6ab94a70f22ccd93ef06c`. For agents, route tasks like this:
 
-1. Use `wx-cli-again` first for message reading, history search, new-message monitoring, and exports.
-2. Use `wechat-cua` for operations that `wx-cli-again` cannot complete, such as sending text, sending files, opening a chat, or reading live UI state.
-3. Keep the user informed if a read task has to fall back from `wx-cli-again` to `wechat-cua`.
+1. Use `wechat-cli` first for message reading, history search, new-message monitoring, and exports.
+2. Use `wechat-cua` for operations that `wechat-cli` cannot complete, such as sending text, sending files, opening a chat, or reading live UI state.
+3. Do not call the old `wx` command for reads unless you first confirm that it points to the active `wechat-cli` reader.
 
-If you cloned without submodules, initialize it with:
+If you cloned without submodules, initialize them with:
 
 ```sh
 cd ~/.codex/skills/wechat-cua
 git submodule update --init --recursive
 ```
+
+For the verified WeChat 4.2.0 database-access setup, see [`version_support/4.2.0/README.md`](./version_support/4.2.0/README.md).

@@ -6,22 +6,21 @@ This note records the setup that was verified on the local machine for WeChat 4.
 
 | Purpose | Repository | Used for |
 |---|---|---|
-| Message reader | [`jackwener/wx-cli-again`](https://github.com/jackwener/wx-cli-again) | Queries local WeChat databases, chats, search results, attachments, and statistics. |
+| Active message reader | [`r266-tech/wx-cli`](https://github.com/r266-tech/wx-cli) | Queries local WeChat databases, chats, search results, attachments, and statistics through `wechat-cli`. |
+| Reference CLI | [`jackwener/wx-cli-again`](https://github.com/jackwener/wx-cli-again) | Kept as a reference checkout; not the active reader on this machine. |
 | Local-data preparation helper | [`r266-tech/wxkey`](https://github.com/r266-tech/wxkey) | Prepares the local database credentials needed by `wx-cli`. |
 | Compatibility definitions | [`Rion-Wu-tech/wechat-intelligence-hub`](https://github.com/Rion-Wu-tech/wechat-intelligence-hub) | Provides the pinned compatibility definition used with `wxkey`. |
 
 The relevant compatibility files live in the hub repository under [`providers/wxkey`](https://github.com/Rion-Wu-tech/wechat-intelligence-hub/tree/main/providers/wxkey). The tested `wxkey` baseline is commit [`01e96fa58ce3ff061dce83e4c36f62104ebc6b16`](https://github.com/r266-tech/wxkey/commit/01e96fa58ce3ff061dce83e4c36f62104ebc6b16).
 
-## Install the message reader
+## Install the active message reader
 
-From this repository:
+The tested reader is `wechat-cli 2.0.1-rc.5`, source commit [`795071fa0591da5fc2c6ab94a70f22ccd93ef06c`](https://github.com/r266-tech/wx-cli/commit/795071fa0591da5fc2c6ab94a70f22ccd93ef06c). Install its release bundle so that `wechat-cli` and `libWCDB.dylib` remain in the same directory, then link the executable into your PATH:
 
 ```sh
-cd "$HOME/.codex/skills/wechat-cua/third_party/wx-cli-again"
-cargo build --release
 mkdir -p "$HOME/.local/bin"
-cp target/release/wx "$HOME/.local/bin/wx"
-wx --version
+ln -sf "$HOME/.local/share/wechat-cua/wechat-cli-v2.0.1-rc.5-darwin-arm64/wechat-cli" "$HOME/.local/bin/wechat-cli"
+wechat-cli --version
 ```
 
 ## Prepare local database access
@@ -54,8 +53,8 @@ wx --version
 6. Verify that message reading works:
 
    ```sh
-   wx sessions
-   wx search "你好" --limit 20
+   wechat-cli sessions
+   wechat-cli search "你好" --limit 20
    ```
 
 In the verified setup, this registered credentials for 20 local database shards. Subsequent searches ran without re-entering the administrator password.

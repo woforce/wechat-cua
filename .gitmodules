@@ -7,3 +7,6 @@
 [submodule "third_party/wechat-intelligence-hub"]
 	path = third_party/wechat-intelligence-hub
 	url = https://github.com/Rion-Wu-tech/wechat-intelligence-hub.git
+[submodule "third_party/wx-cli"]
+	path = third_party/wx-cli
+	url = https://github.com/r266-tech/wx-cli.git
