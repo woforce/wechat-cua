@@ -23,7 +23,7 @@ VERSIONS = ("2025-11-25", "2025-06-18")
 INSTRUCTIONS = (
     "For a direct chat, call display_start first. Call display_ui to read the main window. "
     "Use the top-left WeChat search field (搜索) to find the recipient. Use this server for text and keys. "
-    "Use open_contacts only to select members for a group chat. Call display_stop after the task."
+    "Use open_contacts only to select members for a group chat. Use save_panel for an open 另存为 panel. Call display_stop after the task."
 )
 WINDOW = {"type": "integer", "minimum": 1, "maximum": 4294967295,
           "description": "WeChat window ID from display_ui, windows, or context_menu."}
@@ -85,6 +85,10 @@ TOOLS = {
                     "Pass the coordinates of the chat's folder icon and the file's absolute path. "
                     "When pickerClosed is true, call display_ui to check the composer before clicking Send.",
                     {"window_id": WINDOW, "title": TEXT, "path": TEXT, "x": COORD, "y": COORD}),
+    "save_panel": ("Complete an open macOS Save panel (另存为) for a WeChat image or file. "
+                   "Pass the Save panel's window_id and the absolute destination path. "
+                   "The destination file must not already exist.",
+                   {"window_id": WINDOW, "path": TEXT}),
     "verify_draft": ("Compare the editor's already selected text with the expected draft in a named chat. "
                      "Temporarily uses the system clipboard only if it starts empty.",
                      {"window_id": WINDOW, "title": TEXT, "expected": TEXT}),
@@ -212,7 +216,7 @@ def tool_call(params, session):
             session["display_target"] = (state["windowID"], state["displayID"], state["name"])
             return {"content": [text_block(state)]}
         command = {"type_text": "text", "open_contacts": "open-contacts", "context_menu": "context-menu",
-                   "focus_composer": "focus-composer",
+                   "focus_composer": "focus-composer", "save_panel": "save-panel",
                    "read_message": "read-message"}.get(name, name)
         display_target = session.get("display_target")
         if name == "key" and args["key"].lower() == "cmd+f" and display_target and args["window_id"] == display_target[0]:

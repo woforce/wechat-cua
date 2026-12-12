@@ -27,6 +27,7 @@ Main tools:
 - `click` / `context_menu` / `scroll` / `key` / `type_text` — operate the window.
 - `open_contacts` — select members for a group chat.
 - `attach_file` — send a file from an open chat window.
+- `save_panel` — complete an open `另存为` Save panel with a destination path.
 - `display_stop` — restore the original window position and remove the display.
 
 ## Install the skill

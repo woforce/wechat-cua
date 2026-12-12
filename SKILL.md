@@ -39,6 +39,13 @@ Use `open_contacts` only to select members for a group chat.
 4. Check that `pickerClosed` is true. Call `display_ui` to check the file name and size in the composer. If the file is missing, report the result and end the task.
 5. Click Send once. Call `display_ui` again. Check the file name and size in the new outgoing file card.
 
+## Save an image or file with 另存为
+
+1. Open the image or file in WeChat and use `context_menu` on it. Click `另存为…` in the returned menu.
+2. Call `windows` or `display_ui` to find the new Save panel. Use its `window_id`.
+3. Call `save_panel` with that `window_id` and an absolute destination path. The destination file must not already exist.
+4. Check `fileCreated` in the result. If it is false, report the path and the returned `effectVerified` status instead of claiming the file was saved.
+
 ## End the task
 
 Call `display_stop` before you finish, also when a step fails. This returns the windows moved by this session to their saved positions.

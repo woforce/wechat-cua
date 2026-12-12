@@ -11,7 +11,7 @@ private let keyCodes: [String: CGKeyCode] = [
     "up": 126, "down": 125, "left": 123, "right": 124, "home": 115, "end": 119,
     "pageup": 116, "pagedown": 121, "cmd+a": 0, "cmd+f": 3, "cmd+w": 13
 ]
-private let usage = "windows | observe ID | display-frame DISPLAY_ID PID WINDOW_ID | display-ui DISPLAY_ID PID WINDOW_ID SESSION_NAME [REVISION] | ocr ID | watch ID SECONDS | read-message CHAT_ID MENU_ID | click ID X Y | context-menu ID X Y | focus-composer ID TITLE X Y | scroll ID X Y DELTA | text ID TEXT | key ID KEY | open-contacts | attach-file ID TITLE PATH X Y DISPLAY_ID MAIN_ID SESSION_NAME"
+private let usage = "windows | observe ID | display-frame DISPLAY_ID PID WINDOW_ID | display-ui DISPLAY_ID PID WINDOW_ID SESSION_NAME [REVISION] | ocr ID | watch ID SECONDS | read-message CHAT_ID MENU_ID | click ID X Y | context-menu ID X Y | focus-composer ID TITLE X Y | scroll ID X Y DELTA | text ID TEXT | key ID KEY | open-contacts | attach-file ID TITLE PATH X Y DISPLAY_ID MAIN_ID SESSION_NAME | save-panel ID PATH"
 private func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
     var v: CFTypeRef?
     return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
@@ -503,6 +503,127 @@ private func attachFile(_ path: String, to target: Target, title: String, x: Dou
             "pickerClosed": closed == true, "submitted": true]
 }
 
+
+private func savePanel(pid: pid_t, windowID: CGWindowID, path: String) async throws -> [String: Any] {
+    guard path.hasPrefix("/") else { throw DriverError("Use the absolute path of the new file.") }
+    let destination = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+    let directory = destination.deletingLastPathComponent()
+    let fileName = destination.lastPathComponent
+    guard !fileName.isEmpty, fileName != ".", fileName != "..", !fileName.contains("/") else {
+        throw DriverError("The destination must name a new file.")
+    }
+    guard FileManager.default.fileExists(atPath: directory.path),
+          FileManager.default.isReadableFile(atPath: directory.path),
+          FileManager.default.isWritableFile(atPath: directory.path) else {
+        throw DriverError("The destination directory must already exist and be writable.")
+    }
+    guard !FileManager.default.fileExists(atPath: destination.path) else {
+        throw DriverError("The destination file already exists. Choose a new filename.")
+    }
+
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 1.0)
+    func windows() -> [AXUIElement] { (attr(app, kAXWindowsAttribute as String) as? [AXUIElement]) ?? [] }
+    func accessibilityFrame(_ w: AXUIElement) -> CGRect? {
+        guard let p = attr(w, kAXPositionAttribute as String), let s = attr(w, kAXSizeAttribute as String),
+              CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        var origin = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(p as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(s as! AXValue, .cgSize, &size) else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+    func find(_ root: AXUIElement, id: String) -> AXUIElement? {
+        if (attr(root, kAXIdentifierAttribute as String) as? String) == id { return root }
+        for child in (attr(root, kAXChildrenAttribute as String) as? [AXUIElement] ?? []) {
+            if let found = find(child, id: id) { return found }
+        }
+        return nil
+    }
+    func waitFor<T>(_ check: () -> T?) async throws -> T? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(3))
+        repeat {
+            if let result = check() { return result }
+            try await Task.sleep(for: .milliseconds(90))
+        } while clock.now < deadline
+        return nil
+    }
+
+    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    guard let row = rows.first(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == windowID }),
+          row[kCGWindowOwnerPID as String] as? pid_t == pid,
+          let frame = cgRect(row),
+          let title = row[kCGWindowName as String] as? String,
+          title.hasPrefix("另存为") || title.lowercased().hasPrefix("save"),
+          let panel = windows().first(where: {
+              (attr($0, kAXIdentifierAttribute as String) as? String) == "save-panel" &&
+              closeEnough(frame, accessibilityFrame($0) ?? .zero)
+          }) else {
+        throw DriverError("The specified window is not a visible WeChat Save panel.")
+    }
+
+    var helperPIDs = Set<pid_t>()
+    func collectPIDs(_ root: AXUIElement) {
+        var value: pid_t = 0
+        if AXUIElementGetPid(root, &value) == .success, value != pid { helperPIDs.insert(value) }
+        for child in (attr(root, kAXChildrenAttribute as String) as? [AXUIElement] ?? []) { collectPIDs(child) }
+    }
+    collectPIDs(panel)
+    guard helperPIDs.count == 1, let helperPID = helperPIDs.first else {
+        throw DriverError("Could not identify the macOS Save panel service.")
+    }
+
+    _ = NSRunningApplication(processIdentifier: pid)?.activate()
+    AXUIElementSetAttributeValue(app, kAXFocusedWindowAttribute as CFString, panel)
+    AXUIElementSetAttributeValue(panel, kAXMainAttribute as CFString, true as CFBoolean)
+    AXUIElementSetAttributeValue(panel, kAXFocusedAttribute as CFString, true as CFBoolean)
+
+    func postKey(_ code: CGKeyCode, flags: CGEventFlags = []) throws {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: code, keyDown: down) else {
+                throw DriverError("Could not create a Save panel key event.")
+            }
+            event.flags = flags
+            event.postToPid(helperPID)
+        }
+    }
+
+    try postKey(5, flags: [.maskCommand, .maskShift])
+    guard let pathField = try await waitFor({ find(app, id: "PathTextField") }) else {
+        throw DriverError("The Save panel did not open its Go to Folder field.")
+    }
+    guard AXUIElementSetAttributeValue(pathField, kAXValueAttribute as CFString, directory.path as CFString) == .success,
+          (attr(pathField, kAXValueAttribute as String) as? String) == directory.path else {
+        throw DriverError("Could not enter the destination directory in the Save panel.")
+    }
+    try postKey(36)
+    guard try await waitFor({ find(app, id: "GoToWindow") == nil }) != nil else {
+        throw DriverError("The Go to Folder sheet did not close after entering the directory.")
+    }
+    guard let nameField = try await waitFor({ find(app, id: "saveAsNameTextField") }) else {
+        throw DriverError("The Save panel did not expose its filename field.")
+    }
+    guard AXUIElementSetAttributeValue(nameField, kAXValueAttribute as CFString, fileName as CFString) == .success,
+          (attr(nameField, kAXValueAttribute as String) as? String) == fileName else {
+        throw DriverError("Could not enter the destination filename in the Save panel.")
+    }
+    guard let saveButton = find(app, id: "OKButton"),
+          (attr(saveButton, kAXEnabledAttribute as String) as? Bool) == true,
+          AXUIElementPerformAction(saveButton, kAXPressAction as CFString) == .success else {
+        throw DriverError("Could not submit the Save panel.")
+    }
+    let closed = try await waitFor {
+        let current = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return current.contains { ($0[kCGWindowNumber as String] as? CGWindowID) == windowID } ? nil : true
+    }
+    let created = (try await waitFor {
+        FileManager.default.fileExists(atPath: destination.path) ? true : nil
+    }) ?? false
+    let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int) ?? nil
+    return ["submitted": true, "effectVerified": closed == true, "fileCreated": created,
+            "fileName": fileName, "path": destination.path, "sizeBytes": size as Any? ?? NSNull()]
+}
+
 private func openContacts(_ pid: pid_t) async throws -> [String: Any] {
     let app = AXUIElementCreateApplication(pid)
     let title = "微信发起群聊"
@@ -580,6 +701,11 @@ private func openContacts(_ pid: pid_t) async throws -> [String: Any] {
                 throw DriverError("Expected display-frame DISPLAY_ID CURRENT_WECHAT_PID WINDOW_ID.")
             }
             return try await captureDisplayFrame(displayID: display, pid: pid, id: window)
+        }
+        if op == "save-panel" {
+            guard args.count == 3, let id = CGWindowID(args[1]), id > 0 else { throw DriverError(usage) }
+            guard AXIsProcessTrusted() else { throw DriverError("Accessibility permission is required.") }
+            return try await savePanel(pid: pid, windowID: id, path: args[2])
         }
         let before = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let pointer = CGEvent(source:nil)?.location
