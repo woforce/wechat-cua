@@ -9,6 +9,20 @@ For reading local messages, use the active `wechat-cli` reader documented in [`W
 
 Ordinary reads can send uncached voice messages to [DeepSeek for transcription](./WECHAT_CLI.md#deepseek-voice-transcription). Use `wechat-cli --strict-read-only` for local-only reads. Read `voice.transcript.text` when its status is `ok`.
 
+## 语音转写的语义纠错
+
+语音识别（ASR）结果常含同音/近音词、专业术语、中英混杂、专有名词及断句错误。理解、分析或总结语音消息前，先结合上下文与领域知识在语义层校正。
+
+- **结合上下文纠错**：依据会话名、前后记录、引用消息、图片/文件及已出现的人名与术语判断语境；上下文不足时适当扩展读取范围。重点排查同音近音词、术语被误识为日常词、英文/缩写谐音、专有名词及上下文明显不通的表达（如“诱空”误为“右空”、“反向传播”误为“反向船舶”）。
+- **控制纠错边界**：
+  - 证据充分时直接采用校正结果；存在多种合理解释时保留原文并标注候选；证据不足时保留原文。
+  - 对数字、金额、日期、单位、剂量、型号、人名、操作方向及否定词保持谨慎。
+  - 忠实保留说话者原意、语气与不确定性，不凭空补全信息；若说话者本身有事实错误，应如实保留，与 ASR 纠错分开处理。
+- **结果使用**：
+  - 默认用校正后文本做理解与总结，常规纠错无需逐项说明。
+  - 歧义可能影响结论或决策时，主动给出原始转写与候选含义。
+  - 用户要求原文或逐字稿时，提供未修改转写，并将纠错建议单列。
+
 ## Sign in again
 
 1. If WeChat asks you to sign in again, click the sign-in button (`进入微信` or `登录`) when it is visible.
