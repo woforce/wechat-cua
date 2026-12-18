@@ -1,0 +1,12 @@
+#!/bin/zsh -f
+set -e
+
+voice_dir=${0:A:h}
+if [[ -z "$WECHAT_CLI_SILK_DECODER$WX_MCP_SILK_DECODER" ]]; then
+    export WECHAT_CLI_SILK_DECODER="$voice_dir/silk-decoder"
+fi
+if [[ -z "$WECHAT_CLI_VOICE_TRANSCRIBE_CMD$WX_MCP_VOICE_TRANSCRIBE_CMD" ]]; then
+    # wechat-cli runs this command through /bin/sh and appends the quoted audio path.
+    export WECHAT_CLI_VOICE_TRANSCRIBE_CMD="${(q)voice_dir}/deepseek-asr"
+fi
+exec "$voice_dir/upstream" "$@"

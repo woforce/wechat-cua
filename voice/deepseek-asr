@@ -1,0 +1,24 @@
+#!/bin/zsh -f
+set -eu -o pipefail
+
+if (( $# != 1 )); then
+    print -u2 'Usage: deepseek-asr <audio.wav> | --check'
+    exit 1
+fi
+
+# Read only the key from the skill checkout, regardless of the caller's directory.
+key=$(/usr/bin/sed -n 's/^DEEPSEEK_API_KEY=//p' "${0:A:h:h}/.env")
+if [[ ! "$key" =~ '^sk-[[:alnum:]_-]+$' ]]; then
+    print -u2 'Set DEEPSEEK_API_KEY in the skill .env file.'
+    exit 1
+fi
+if [[ "$1" == --check ]]; then
+    exit 0
+fi
+
+# Pass the credential on a separate descriptor and hide local message IDs in the filename.
+/usr/bin/curl -q --fail --silent --show-error --connect-timeout 10 --max-time 90 \
+    --header @/dev/fd/3 --form 'file=@-;filename=voice.wav;type=audio/wav' \
+    https://api.deepseek.com/v1/tools/asr 3<<<"Authorization: Bearer $key" < "$1" |
+    /usr/bin/jq -ers 'if length == 1 and (.[0].text | type) == "string" then .[0].text
+                      else error("Missing DeepSeek transcript") end'

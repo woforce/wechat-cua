@@ -7,6 +7,8 @@ description: Read WeChat chats and send text or files on this Mac. Start with th
 
 For reading local messages, use the active `wechat-cli` reader documented in [`WECHAT_CLI.md`](./WECHAT_CLI.md). Do not call the old `wx` binary for reads unless you have confirmed it points to that reader. For WeChat 4.2.0 database-access setup, follow [`version_support/4.2.0/README.md`](./version_support/4.2.0/README.md). Use `wechat-cua` for actions `wechat-cli` cannot complete, such as sending text or files. Keep the dedicated display active until a `wechat-cua` task ends.
 
+Ordinary reads can send uncached voice messages to [DeepSeek for transcription](./WECHAT_CLI.md#deepseek-voice-transcription). Use `wechat-cli --strict-read-only` for local-only reads. Read `voice.transcript.text` when its status is `ok`.
+
 ## Sign in again
 
 1. If WeChat asks you to sign in again, click the sign-in button (`进入微信` or `登录`) when it is visible.

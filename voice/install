@@ -1,0 +1,48 @@
+#!/bin/zsh -f
+set -eu
+umask 077
+
+source_dir=${0:A:h}
+entry="$HOME/.local/bin/wechat-cli"
+dest="$HOME/.local/share/wechat-cua/voice"
+"$source_dir/deepseek-asr" --check
+if [[ ! -L "$entry" || ! -x "$entry" ]]; then
+    print -u2 "Expected a working wechat-cli symlink at $entry"
+    exit 1
+fi
+upstream=${entry:A}
+if [[ "$upstream" == "${dest:A}/wechat-cli" ]]; then
+    upstream="$dest/upstream"
+fi
+
+mkdir -p "$dest"
+stage=$(mktemp -d "$dest/.build.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+
+# Fetch only the pinned SDK sources and license. Build the library without its sample CLI.
+revision=507be6bca8ce1fb977a061481f1d79e8c610e309
+git init -q "$stage"
+git -C "$stage" remote add origin https://github.com/kn007/silk-v3-decoder.git
+git -C "$stage" fetch -q --no-tags --depth=1 --filter=blob:none origin "$revision"
+git -C "$stage" sparse-checkout set --no-cone /silk/ /LICENSE
+git -C "$stage" checkout -q --detach "$revision"
+sdk="$stage/silk"
+make -s -C "$sdk" -j4 lib ADDED_CFLAGS='-O2 -fwrapv' ARFLAGS=rcs
+xcrun clang -O2 -I "$sdk/interface" "$source_dir/SilkDecoder.c" \
+    "$sdk/libSKP_SILK_SDK.a" -o "$stage/silk-decoder"
+sed -n '1,/\*\//p' "$sdk/interface/SKP_Silk_SDK_API.h" >> "$stage/LICENSE"
+
+install -m 700 "$source_dir/wechat-cli" "$stage/wechat-cli"
+ln -s "${upstream:A}" "$stage/upstream"
+ln -s "$source_dir/deepseek-asr" "$stage/deepseek-asr"
+"$stage/wechat-cli" --version
+for link in upstream deepseek-asr; do
+    if [[ ! "$stage/$link" -ef "$dest/$link" ]]; then
+        mv -f "$stage/$link" "$dest/$link"
+    fi
+done
+mv -f "$stage"/{LICENSE,silk-decoder,wechat-cli} "$dest/"
+if [[ ! "$entry" -ef "$dest/wechat-cli" ]]; then
+    ln -s "$dest/wechat-cli" "$stage/entry"
+    mv -f "$stage/entry" "$entry"
+fi
