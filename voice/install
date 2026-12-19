@@ -5,7 +5,7 @@ umask 077
 source_dir=${0:A:h}
 entry="$HOME/.local/bin/wechat-cli"
 dest="$HOME/.local/share/wechat-cua/voice"
-"$source_dir/deepseek-asr" --check
+"$source_dir/deepseek_asr" --check
 if [[ ! -L "$entry" || ! -x "$entry" ]]; then
     print -u2 "Expected a working wechat-cli symlink at $entry"
     exit 1
@@ -32,9 +32,9 @@ xcrun clang -O2 -I "$sdk/interface" "$source_dir/SilkDecoder.c" \
     "$sdk/libSKP_SILK_SDK.a" -o "$stage/silk-decoder"
 sed -n '1,/\*\//p' "$sdk/interface/SKP_Silk_SDK_API.h" >> "$stage/LICENSE"
 
-install -m 700 "$source_dir/wechat-cli" "$stage/wechat-cli"
+install -m 700 "$source_dir/wechat_cli" "$stage/wechat-cli"
 ln -s "${upstream:A}" "$stage/upstream"
-ln -s "$source_dir/deepseek-asr" "$stage/deepseek-asr"
+ln -s "$source_dir/deepseek_asr" "$stage/deepseek-asr"
 "$stage/wechat-cli" --version
 for link in upstream deepseek-asr; do
     if [[ ! "$stage/$link" -ef "$dest/$link" ]]; then

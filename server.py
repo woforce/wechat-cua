@@ -9,8 +9,8 @@ import sys
 from pathlib import Path
 
 
-DRIVER = Path(__file__).resolve().with_name("window-driver")
-DISPLAY_SESSION = DRIVER.with_name("display-session")
+DRIVER = Path(__file__).resolve().with_name("window_driver")
+DISPLAY_SESSION = DRIVER.with_name("display_session")
 DISPLAY_COMMANDS = {
     "display_frame": ["frame"],
     "display_ui": ["ui"],
@@ -229,7 +229,7 @@ def tool_call(params, session):
                     raise ValueError("Call display_start before attaching a file.")
                 prefix.append(display_target[2])
         elif name in ("verify_draft", "verify_outgoing"):
-            prefix = [str(DRIVER.with_name("verify-menu-copy.swift"))]
+            prefix = [str(DRIVER.with_name("verify_menu_copy.swift"))]
             if name == "verify_draft":
                 prefix.append("--draft")
         # Allow the native watch interval plus process startup and JSON serialization.
@@ -254,7 +254,7 @@ def tool_call(params, session):
                         error = str(reply.get("error") or reply.get("message") or "")
                 except ValueError:
                     pass
-            raise ValueError(error or f"window-driver exited with status {run.returncode}")
+            raise ValueError(error or f"window_driver exited with status {run.returncode}")
         reply = json.loads(run.stdout)
         if isinstance(reply, dict) and (reply.get("ok") is False or reply.get("error")):
             raise ValueError(str(reply.get("error") or reply.get("message") or "Window operation failed"))
@@ -267,20 +267,20 @@ def tool_call(params, session):
                 if len(boxes) == 1:
                     session["detach_menu"] = (reply["window_id"], boxes[0])
         if name == "watch" and (not isinstance(reply, dict) or type(reply.get("changed")) is not bool):
-            raise ValueError("window-driver returned no watch result")
+            raise ValueError("window_driver returned no watch result")
         if name in ("observe", "display_frame") or (name == "watch" and reply["changed"]):
             if not isinstance(reply, dict) or not isinstance(reply.get("png"), str):
-                raise ValueError("window-driver returned no PNG")
+                raise ValueError("window_driver returned no PNG")
             png = reply.pop("png")
             if not base64.b64decode(png, validate=True).startswith(b"\x89PNG\r\n\x1a\n"):
-                raise ValueError("window-driver returned an invalid PNG")
+                raise ValueError("window_driver returned an invalid PNG")
             content = [text_block(reply)] if reply else []
             content.append({"type": "image", "mimeType": "image/png", "data": png})
         else:
             content = [text_block(reply)]
         return {"content": content}
     except subprocess.TimeoutExpired:
-        message = "window-driver timed out."
+        message = "window_driver timed out."
         if name not in READ_ONLY:
             message += " Observe the window before retrying an input action."
     except (OSError, ValueError) as exc:

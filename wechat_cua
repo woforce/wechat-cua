@@ -86,6 +86,6 @@ if args == ["doctor"] {
     }
     try doctor(app)
 } else {
-    print("wechat-cua doctor 检查微信与系统权限。可用的窗口操作见同目录 window-driver --help，收发流程见 SKILL.md。")
+    print("wechat_cua doctor 检查微信与系统权限。可用的窗口操作见同目录 window_driver --help，收发流程见 SKILL.md。")
     exit(args.isEmpty || args == ["--help"] ? 0 : 1)
 }

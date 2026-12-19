@@ -29,7 +29,7 @@ wechat-cli --version
 2. Install Go, then prepare the local-data helper from the two repositories above:
 
    ```sh
-   H="$HOME/.codex/skills/wechat-cua/third_party/wechat-intelligence-hub"
+   H="$HOME/.codex/skills/wechat-cua/third_party/wechat_intelligence_hub"
    S="$HOME/.codex/skills/wechat-cua/third_party/wxkey"
    O="$TMPDIR/wxkey-prepared"
    python3 "$H/providers/wxkey/prepare_candidate.py" --source "$S" --out "$O"

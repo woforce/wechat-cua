@@ -81,7 +81,7 @@ private func enabledCopyItem(_ root: AXUIElement) -> AXUIElement? {
 }
 
 private let driver = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
-    .deletingLastPathComponent().appendingPathComponent("window-driver")
+    .deletingLastPathComponent().appendingPathComponent("window_driver")
 
 private func invoke(_ arguments: [String]) -> Any? {
     let process = Process()
@@ -128,7 +128,7 @@ let draft = args.first == "--draft"
 if draft { args.removeFirst() }
 guard args.count == 3, let chatID = CGWindowID(args[0]), chatID > 0,
       !args[1].isEmpty, !args[2].isEmpty else {
-    stop("usage: verify-menu-copy.swift CHAT_ID MENU_ID EXPECTED_TEXT | --draft CHAT_ID EXPECTED_TITLE EXPECTED_TEXT")
+    stop("usage: verify_menu_copy.swift CHAT_ID MENU_ID EXPECTED_TEXT | --draft CHAT_ID EXPECTED_TITLE EXPECTED_TEXT")
 }
 let board = NSPasteboard.general
 if #available(macOS 15.4, *), board.accessBehavior == .alwaysDeny { stop("clipboardUnavailable") }

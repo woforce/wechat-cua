@@ -48,9 +48,9 @@ Quit WeChat before changing anything.
 
 - `open -a WeChat` starts normally.
 - The session stays connected during extended use (no forced sign-out prompts).
-- `window-driver windows` shows `sharingState: 1` for the main window.
-- `window-driver observe <window-id>` returns a real image, not a transparent or wallpaper-only frame.
-- `window-driver ocr <window-id>` can read chat names.
+- `window_driver windows` shows `sharingState: 1` for the main window.
+- `window_driver observe <window-id>` returns a real image, not a transparent or wallpaper-only frame.
+- `window_driver ocr <window-id>` can read chat names.
 
 ### How to undo
 

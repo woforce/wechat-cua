@@ -104,11 +104,11 @@ The full step-by-step procedure is in [`SKILL.md`](./SKILL.md).
 
 ## Screen capture compatibility
 
-If the WeChat main window becomes transparent — still visible to the eye, but missing from screenshots and ScreenCaptureKit captures — see [`DISPLAY_SHARING.md`](./DISPLAY_SHARING.md). It documents a local screen-sharing compatibility setup used on this machine.
+If the WeChat main window becomes transparent — still visible to the eye, but missing from screenshots and ScreenCaptureKit captures — see [`docs/display_sharing.md`](./docs/display_sharing.md). It documents a local screen-sharing compatibility setup used on this machine.
 
 ## Read messages with wechat-cli
 
-The active reader is `wechat-cli` from [`r266-tech/wx-cli`](https://github.com/r266-tech/wx-cli). It is bundled as `third_party/wx-cli`; the verified source is pinned to [`795071fa0591da5fc2c6ab94a70f22ccd93ef06c`](https://github.com/r266-tech/wx-cli/commit/795071fa0591da5fc2c6ab94a70f22ccd93ef06c).
+The active reader is `wechat-cli` from [`r266-tech/wx-cli`](https://github.com/r266-tech/wx-cli). It is bundled as `third_party/wx_cli`; the verified source is pinned to [`795071fa0591da5fc2c6ab94a70f22ccd93ef06c`](https://github.com/r266-tech/wx-cli/commit/795071fa0591da5fc2c6ab94a70f22ccd93ef06c).
 
 Use this reader for chat history, search, timelines, message monitoring, and exports. The expected command is `$HOME/.local/bin/wechat-cli`; verify it with:
 
@@ -131,3 +131,13 @@ git submodule update --init --recursive
 ```
 
 For the verified WeChat 4.2.0 database-access setup, see [`version_support/4.2.0/README.md`](./version_support/4.2.0/README.md).
+
+## Tests
+
+Run the offline regression tests from the repository root with Python 3.
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+The tests use a simulated window driver for attachments and a temporary voice installation. On macOS, they also run the Swift tools' help and usage checks. They do not send messages or upload audio.

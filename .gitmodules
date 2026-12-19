@@ -1,12 +1,12 @@
 [submodule "third_party/wx-cli-again"]
-	path = third_party/wx-cli-again
+	path = third_party/wx_cli_again
 	url = https://github.com/jackwener/wx-cli-again.git
 [submodule "third_party/wxkey"]
 	path = third_party/wxkey
 	url = https://github.com/r266-tech/wxkey.git
 [submodule "third_party/wechat-intelligence-hub"]
-	path = third_party/wechat-intelligence-hub
+	path = third_party/wechat_intelligence_hub
 	url = https://github.com/Rion-Wu-tech/wechat-intelligence-hub.git
 [submodule "third_party/wx-cli"]
-	path = third_party/wx-cli
+	path = third_party/wx_cli
 	url = https://github.com/r266-tech/wx-cli.git
