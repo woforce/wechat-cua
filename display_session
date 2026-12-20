@@ -301,8 +301,9 @@ def main():
     conditional_stop = len(args) == 3 and args[:2] == ["stop", "--if-name"]
     ui = args[:1] == ["ui"] and (len(args) == 1 or (len(args) == 2 and re.fullmatch(r"[0-9a-f]{64}", args[1])))
     detach = len(args) == 3 and args[0] == "detach-chat" and args[2].isdecimal()
-    attach = len(args) == 7 and args[0] == "attach-file"
-    if args not in (["start", "--extend-desktop"], ["stop"], ["status"], ["frame"]) and not (conditional_stop or ui or detach or attach):
+    file_action = ((len(args) == 7 and args[0] == "attach-file") or
+                   (len(args) == 4 and args[0] in ("open-panel", "save-panel")))
+    if args not in (["start", "--extend-desktop"], ["stop"], ["status"], ["frame"]) and not (conditional_stop or ui or detach or file_action):
         raise RuntimeError(HELP)
     if args == ["status"] and not DIR.exists():
         print(json.dumps(status(None)))
@@ -321,7 +322,7 @@ def main():
         if detach:
             print(json.dumps(detach_chat(state, args[1], args[2]), ensure_ascii=False))
             return
-        if attach:
+        if file_action:
             if not state or state["name"] != args[1] or state.get("phase") != "on":
                 raise RuntimeError("The dedicated display session ended. Call display_start again.")
             print(command([str(NATIVE.with_name("window_driver")), args[0], *args[2:], state["displayID"],

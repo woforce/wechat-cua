@@ -1,32 +1,13 @@
 import AppKit
 import ApplicationServices
 
-private struct DriverError: LocalizedError {
-    let errorDescription: String?
-    init(_ reason: String) { errorDescription = reason }
-}
-
 private let keyCodes: [String: CGKeyCode] = [
     "return": 36, "enter": 36, "escape": 53, "esc": 53, "tab": 48, "backspace": 51, "delete": 117,
     "up": 126, "down": 125, "left": 123, "right": 124, "home": 115, "end": 119,
     "pageup": 116, "pagedown": 121, "cmd+a": 0, "cmd+f": 3, "cmd+w": 13
 ]
-private let usage = "windows | observe ID | display-frame DISPLAY_ID PID WINDOW_ID | display-ui DISPLAY_ID PID WINDOW_ID SESSION_NAME [REVISION] | ocr ID | watch ID SECONDS | read-message CHAT_ID MENU_ID | click ID X Y | context-menu ID X Y | focus-composer ID TITLE X Y | scroll ID X Y DELTA | text ID TEXT | key ID KEY | open-contacts | attach-file ID TITLE PATH X Y DISPLAY_ID MAIN_ID SESSION_NAME | save-panel ID PATH"
-private func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
-    var v: CFTypeRef?
-    return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
-}
-private func element(_ e: AXUIElement, _ name: String) -> AXUIElement? {
-    guard let v = attr(e, name), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
-    return (v as! AXUIElement)
-}
-private func cgRect(_ row: [String: Any]) -> CGRect? {
-    guard let bounds = row[kCGWindowBounds as String] as? NSDictionary else { return nil }
-    return CGRect(dictionaryRepresentation: bounds)
-}
-private func closeEnough(_ a: CGRect, _ b: CGRect) -> Bool {
-    abs(a.minX-b.minX) <= 1 && abs(a.minY-b.minY) <= 1 && abs(a.width-b.width) <= 1 && abs(a.height-b.height) <= 1
-}
+private let usage = "windows | observe ID | display-frame DISPLAY_ID PID WINDOW_ID | display-ui DISPLAY_ID PID WINDOW_ID SESSION_NAME [REVISION] | ocr ID | watch ID SECONDS | read-message CHAT_ID MENU_ID | click ID X Y | context-menu ID X Y | focus-composer ID TITLE X Y | scroll ID X Y DELTA | text ID TEXT | key ID KEY | open-contacts | attach-file ID TITLE PATH X Y DISPLAY_ID MAIN_ID SESSION_NAME | open-panel ID PATH | save-panel ID PATH"
+
 private struct Target {
     let pid: pid_t
     let id: CGWindowID
@@ -386,29 +367,8 @@ private func attachFile(_ path: String, to target: Target, title: String, x: Dou
           display.contains(target.frame) else {
         throw DriverError("Open the named separate chat on the dedicated display before attaching a file.")
     }
-    guard path.hasPrefix("/") else { throw DriverError("Use the absolute path of one local file.") }
-    let file = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
-    let properties = try file.resourceValues(forKeys: [.isRegularFileKey, .isReadableKey, .fileSizeKey])
-    guard properties.isRegularFile == true, properties.isReadable == true, let bytes = properties.fileSize else {
-        throw DriverError("Select a readable regular file.")
-    }
-    func pickerRows() -> [[String: Any]] {
-        let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
-        return rows.filter {
-            $0[kCGWindowOwnerPID as String] as? pid_t == target.pid && $0[kCGWindowLayer as String] as? Int == 0 &&
-                $0[kCGWindowName as String] as? String == "选择文件"
-        }
-    }
-    func waitFor<T>(_ check: () -> T?) async throws -> T? {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(3))
-        repeat {
-            if let result = check() { return result }
-            try await Task.sleep(for: .milliseconds(90))
-        } while clock.now < deadline
-        return nil
-    }
-    guard pickerRows().isEmpty, !Popup.list(target.pid).contains(where: { $0.visible }) else {
+    let file = try FilePanelKind.open.file(path)
+    guard filePanelRows(target.pid, kind: .open).isEmpty, !Popup.list(target.pid).contains(where: { $0.visible }) else {
         throw DriverError("Close the open WeChat picker or menu before attaching a file.")
     }
     let previousApp = NSWorkspace.shared.frontmostApplication
@@ -418,210 +378,19 @@ private func attachFile(_ path: String, to target: Target, title: String, x: Dou
         }
     }
     try pointerInput(target, x: x, y: y)
-    guard let pickerID = try await waitFor({
-        let rows = pickerRows()
-        guard rows.count == 1, let pickerFrame = cgRect(rows[0]), display.contains(pickerFrame) else { return nil as CGWindowID? }
+    guard let pickerID = try await waitForPanel({
+        let rows = filePanelRows(target.pid, kind: .open)
+        guard rows.count == 1, let frame = cgRect(rows[0]), display.contains(frame) else { return nil as CGWindowID? }
         return rows[0][kCGWindowNumber as String] as? CGWindowID
     }) else { throw DriverError("Could not find one file picker on the dedicated display.") }
 
-    // A background Open Panel can lack a focused AX window. Activate only after the picker opens.
-    if previousApp?.processIdentifier != target.pid {
-        guard app.activate() else { throw DriverError("Could not activate the WeChat file picker.") }
+    var result = try await completeFilePanel(.open, app: app, windowID: pickerID, file: file, display: display) {
+        _ = try validateDisplaySession(displayID, pid: target.pid, id: mainID, name: sessionName)
+        try target.validate(keyboard: false)
+        guard CGDisplayBounds(displayID) == display else { throw DriverError("The dedicated display moved.") }
     }
-    let helperID = "com.apple.appkit.xpc.openAndSavePanelService"
-    let helperPrefix = "/System/Library/Frameworks/AppKit.framework/"
-    func focused(_ root: AXUIElement, id: String) -> AXUIElement? {
-        guard let window = element(root, "AXFocusedWindow"), attr(window, "AXIdentifier") as? String == id else { return nil }
-        return window
-    }
-    func accessibilityFrame(_ w: AXUIElement) -> CGRect? {
-        guard let p = attr(w, "AXPosition"), let s = attr(w, "AXSize"),
-              CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
-        var origin = CGPoint.zero, size = CGSize.zero
-        guard AXValueGetValue(p as! AXValue, .cgPoint, &origin),
-              AXValueGetValue(s as! AXValue, .cgSize, &size) else { return nil }
-        return CGRect(origin: origin, size: size)
-    }
-    func panel(_ root: AXUIElement) -> AXUIElement? {
-        guard let row = pickerRows().first(where: { $0[kCGWindowNumber as String] as? CGWindowID == pickerID }),
-              let bounds = cgRect(row), display.contains(bounds), let w = focused(root, id: "OpenPanel"),
-              let frame = accessibilityFrame(w), closeEnough(bounds, frame) else { return nil }
-        return w
-    }
-    guard let (helper, root) = try await waitFor({
-        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: helperID).compactMap { service -> (pid_t, AXUIElement)? in
-            guard let executable = service.executableURL?.path, executable.hasPrefix(helperPrefix),
-                  service.executableURL?.lastPathComponent == helperID else { return nil }
-            let ax = AXUIElementCreateApplication(service.processIdentifier)
-            AXUIElementSetMessagingTimeout(ax, 0.65)
-            return panel(ax) == nil ? nil : (service.processIdentifier, ax)
-        }
-        return matches.count == 1 ? matches[0] : nil
-    }) else { throw DriverError("Could not match the WeChat picker to its macOS file chooser.") }
-
-    func pickerKey(_ key: CGKeyCode, flags: CGEventFlags = []) throws {
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: key,
-                                      keyDown: down) else { throw DriverError("Could not create a file chooser key event.") }
-            event.flags = flags
-            event.postToPid(helper)
-        }
-    }
-    try pickerKey(5, flags: [.maskCommand, .maskShift])
-    guard let field = try await waitFor({
-        guard let dialog = focused(root, id: "GoToWindow"), let frame = accessibilityFrame(dialog),
-              display.contains(frame), let field = element(root, "AXFocusedUIElement"),
-              attr(field, "AXIdentifier") as? String == "PathTextField" else { return nil as AXUIElement? }
-        return field
-    }), AXUIElementSetAttributeValue(field, "AXValue" as CFString, file.path as CFString) == .success,
-       attr(field, "AXValue") as? String == file.path, focused(root, id: "GoToWindow") != nil else {
-        throw DriverError("Could not enter the path in the verified Go to Folder field.")
-    }
-    try pickerKey(36)
-    func selectedOpenButton() -> AXUIElement? {
-        guard let w = panel(root), let list = element(root, "AXFocusedUIElement"),
-              let selected = attr(list, "AXSelectedChildren") as? [AXUIElement],
-              let button = element(w, "AXDefaultButton"), attr(button, "AXIdentifier") as? String == "OKButton",
-              attr(button, "AXEnabled") as? Bool == true else { return nil }
-        let cells = selected.flatMap { [$0] + (attr($0, "AXChildren") as? [AXUIElement] ?? []) }
-        let urls = cells.compactMap { (attr($0, "AXURL") as? NSURL)?.filePathURL?.resolvingSymlinksInPath() }
-        return Set(urls) == [file] ? button : nil
-    }
-    guard try await waitFor(selectedOpenButton) != nil else {
-        throw DriverError("The picker did not select the exact requested file.")
-    }
-    _ = try validateDisplaySession(displayID, pid: target.pid, id: mainID, name: sessionName)
-    try target.validate(keyboard: false)
-    guard CGDisplayBounds(displayID) == display, let open = selectedOpenButton(),
-          AXUIElementPerformAction(open, "AXPress" as CFString) == .success else {
-        throw DriverError("Could not submit the selected file. Check the chat and picker before retrying.")
-    }
-    let closed: Bool? = try await waitFor {
-        pickerRows().contains { $0[kCGWindowNumber as String] as? CGWindowID == pickerID } ? nil : true
-    }
-    return ["fileName": file.lastPathComponent, "sizeBytes": bytes, "displayID": displayID,
-            "pickerClosed": closed == true, "submitted": true]
-}
-
-
-private func savePanel(pid: pid_t, windowID: CGWindowID, path: String) async throws -> [String: Any] {
-    guard path.hasPrefix("/") else { throw DriverError("Use the absolute path of the new file.") }
-    let destination = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
-    let directory = destination.deletingLastPathComponent()
-    let fileName = destination.lastPathComponent
-    guard !fileName.isEmpty, fileName != ".", fileName != "..", !fileName.contains("/") else {
-        throw DriverError("The destination must name a new file.")
-    }
-    guard FileManager.default.fileExists(atPath: directory.path),
-          FileManager.default.isReadableFile(atPath: directory.path),
-          FileManager.default.isWritableFile(atPath: directory.path) else {
-        throw DriverError("The destination directory must already exist and be writable.")
-    }
-    guard !FileManager.default.fileExists(atPath: destination.path) else {
-        throw DriverError("The destination file already exists. Choose a new filename.")
-    }
-
-    let app = AXUIElementCreateApplication(pid)
-    AXUIElementSetMessagingTimeout(app, 1.0)
-    func windows() -> [AXUIElement] { (attr(app, kAXWindowsAttribute as String) as? [AXUIElement]) ?? [] }
-    func accessibilityFrame(_ w: AXUIElement) -> CGRect? {
-        guard let p = attr(w, kAXPositionAttribute as String), let s = attr(w, kAXSizeAttribute as String),
-              CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
-        var origin = CGPoint.zero, size = CGSize.zero
-        guard AXValueGetValue(p as! AXValue, .cgPoint, &origin),
-              AXValueGetValue(s as! AXValue, .cgSize, &size) else { return nil }
-        return CGRect(origin: origin, size: size)
-    }
-    func find(_ root: AXUIElement, id: String) -> AXUIElement? {
-        if (attr(root, kAXIdentifierAttribute as String) as? String) == id { return root }
-        for child in (attr(root, kAXChildrenAttribute as String) as? [AXUIElement] ?? []) {
-            if let found = find(child, id: id) { return found }
-        }
-        return nil
-    }
-    func waitFor<T>(_ check: () -> T?) async throws -> T? {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(3))
-        repeat {
-            if let result = check() { return result }
-            try await Task.sleep(for: .milliseconds(90))
-        } while clock.now < deadline
-        return nil
-    }
-
-    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-    guard let row = rows.first(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == windowID }),
-          row[kCGWindowOwnerPID as String] as? pid_t == pid,
-          let frame = cgRect(row),
-          let title = row[kCGWindowName as String] as? String,
-          title.hasPrefix("另存为") || title.lowercased().hasPrefix("save"),
-          let panel = windows().first(where: {
-              (attr($0, kAXIdentifierAttribute as String) as? String) == "save-panel" &&
-              closeEnough(frame, accessibilityFrame($0) ?? .zero)
-          }) else {
-        throw DriverError("The specified window is not a visible WeChat Save panel.")
-    }
-
-    var helperPIDs = Set<pid_t>()
-    func collectPIDs(_ root: AXUIElement) {
-        var value: pid_t = 0
-        if AXUIElementGetPid(root, &value) == .success, value != pid { helperPIDs.insert(value) }
-        for child in (attr(root, kAXChildrenAttribute as String) as? [AXUIElement] ?? []) { collectPIDs(child) }
-    }
-    collectPIDs(panel)
-    guard helperPIDs.count == 1, let helperPID = helperPIDs.first else {
-        throw DriverError("Could not identify the macOS Save panel service.")
-    }
-
-    _ = NSRunningApplication(processIdentifier: pid)?.activate()
-    AXUIElementSetAttributeValue(app, kAXFocusedWindowAttribute as CFString, panel)
-    AXUIElementSetAttributeValue(panel, kAXMainAttribute as CFString, true as CFBoolean)
-    AXUIElementSetAttributeValue(panel, kAXFocusedAttribute as CFString, true as CFBoolean)
-
-    func postKey(_ code: CGKeyCode, flags: CGEventFlags = []) throws {
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: code, keyDown: down) else {
-                throw DriverError("Could not create a Save panel key event.")
-            }
-            event.flags = flags
-            event.postToPid(helperPID)
-        }
-    }
-
-    try postKey(5, flags: [.maskCommand, .maskShift])
-    guard let pathField = try await waitFor({ find(app, id: "PathTextField") }) else {
-        throw DriverError("The Save panel did not open its Go to Folder field.")
-    }
-    guard AXUIElementSetAttributeValue(pathField, kAXValueAttribute as CFString, directory.path as CFString) == .success,
-          (attr(pathField, kAXValueAttribute as String) as? String) == directory.path else {
-        throw DriverError("Could not enter the destination directory in the Save panel.")
-    }
-    try postKey(36)
-    guard try await waitFor({ find(app, id: "GoToWindow") == nil }) != nil else {
-        throw DriverError("The Go to Folder sheet did not close after entering the directory.")
-    }
-    guard let nameField = try await waitFor({ find(app, id: "saveAsNameTextField") }) else {
-        throw DriverError("The Save panel did not expose its filename field.")
-    }
-    guard AXUIElementSetAttributeValue(nameField, kAXValueAttribute as CFString, fileName as CFString) == .success,
-          (attr(nameField, kAXValueAttribute as String) as? String) == fileName else {
-        throw DriverError("Could not enter the destination filename in the Save panel.")
-    }
-    guard let saveButton = find(app, id: "OKButton"),
-          (attr(saveButton, kAXEnabledAttribute as String) as? Bool) == true,
-          AXUIElementPerformAction(saveButton, kAXPressAction as CFString) == .success else {
-        throw DriverError("Could not submit the Save panel.")
-    }
-    let closed = try await waitFor {
-        let current = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        return current.contains { ($0[kCGWindowNumber as String] as? CGWindowID) == windowID } ? nil : true
-    }
-    let created = (try await waitFor {
-        FileManager.default.fileExists(atPath: destination.path) ? true : nil
-    }) ?? false
-    let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int) ?? nil
-    return ["submitted": true, "effectVerified": closed == true, "fileCreated": created,
-            "fileName": fileName, "path": destination.path, "sizeBytes": size as Any? ?? NSNull()]
+    result["displayID"] = displayID
+    return result
 }
 
 private func openContacts(_ pid: pid_t) async throws -> [String: Any] {
@@ -702,10 +471,16 @@ private func openContacts(_ pid: pid_t) async throws -> [String: Any] {
             }
             return try await captureDisplayFrame(displayID: display, pid: pid, id: window)
         }
-        if op == "save-panel" {
-            guard args.count == 3, let id = CGWindowID(args[1]), id > 0 else { throw DriverError(usage) }
+        if let kind = FilePanelKind(rawValue: op) {
+            guard args.count == 6, let id = CGWindowID(args[1]), id > 0,
+                  let displayID = CGDirectDisplayID(args[3]), let mainID = CGWindowID(args[4]) else { throw DriverError(usage) }
             guard AXIsProcessTrusted() else { throw DriverError("Accessibility permission is required.") }
-            return try await savePanel(pid: pid, windowID: id, path: args[2])
+            let file = try kind.file(args[2])
+            let display = CGDisplayBounds(displayID)
+            return try await completeFilePanel(kind, app: app, windowID: id, file: file, display: display) {
+                _ = try validateDisplaySession(displayID, pid: pid, id: mainID, name: args[5])
+                guard CGDisplayBounds(displayID) == display else { throw DriverError("The dedicated display moved.") }
+            }
         }
         let before = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let pointer = CGEvent(source:nil)?.location

@@ -54,22 +54,6 @@ private func buttonCandidates(_ image: CGImage, texts: [[String: Any]], controls
     }
 }
 
-private func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
-    var value: CFTypeRef?
-    return AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success ? value : nil
-}
-
-private func axFrame(_ p: Any?, _ s: Any?) -> CGRect? {
-    guard let p, let s, CFGetTypeID(p as CFTypeRef) == AXValueGetTypeID(), CFGetTypeID(s as CFTypeRef) == AXValueGetTypeID() else { return nil }
-    var point = CGPoint.zero, size = CGSize.zero
-    guard AXValueGetValue(p as! AXValue, .cgPoint, &point), AXValueGetValue(s as! AXValue, .cgSize, &size) else { return nil }
-    return CGRect(origin: point, size: size)
-}
-
-private func approximatelyEqual(_ a: CGRect, _ b: CGRect) -> Bool {
-    abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1 && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
-}
-
 private let controlRoles: Set<String> = [
     "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuButton", "AXMenuItem", "AXPopUpButton",
     "AXTextField", "AXTextArea", "AXComboBox", "AXLink", "AXSlider", "AXDisclosureTriangle",
@@ -134,7 +118,7 @@ func readWindowAccessibility(pid: pid_t, windowID: CGWindowID, frame: CGRect, in
     let aligned = rows.filter { row in
         guard row[kCGWindowOwnerPID as String] as? pid_t == pid, let bounds = row[kCGWindowBounds as String] as? NSDictionary,
               let rect = CGRect(dictionaryRepresentation: bounds) else { return false }
-        return approximatelyEqual(rect, frame)
+        return closeEnough(rect, frame)
     }
     guard let target = aligned.first(where: { $0[kCGWindowNumber as String] as? CGWindowID == windowID }) else {
         return result("windowUnavailable")
@@ -143,13 +127,21 @@ func readWindowAccessibility(pid: pid_t, windowID: CGWindowID, frame: CGRect, in
     guard aligned.filter({ ($0[kCGWindowName as String] as? String ?? "") == title }).count == 1 else { return result("ambiguousWindow") }
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.2)
-    let windows = attribute(app, "AXWindows") as? [AXUIElement] ?? []
+    let windows = attr(app, "AXWindows") as? [AXUIElement] ?? []
     let matches = windows.filter { window in
-        guard (attribute(window, "AXTitle") as? String ?? "") == title,
-              let rect = axFrame(attribute(window, "AXPosition"), attribute(window, "AXSize")) else { return false }
-        return approximatelyEqual(rect, frame)
+        guard (attr(window, "AXTitle") as? String ?? "") == title,
+              let rect = axFrame(attr(window, "AXPosition"), attr(window, "AXSize")) else { return false }
+        return closeEnough(rect, frame)
     }
-    guard matches.count == 1, let window = matches.first else { return result("windowUnavailable") }
+    let window: AXUIElement
+    if let kind = [FilePanelKind.open, .save].first(where: { $0.matches(title) }),
+       let panel = filePanelElement(app, frame: frame, kind: kind) {
+        window = panel
+    } else if matches.count == 1, let match = matches.first {
+        window = match
+    } else {
+        return result("windowUnavailable")
+    }
     let fields = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXPlaceholderValue",
                   "AXPosition", "AXSize", "AXEnabled", "AXVisibleChildren", "AXChildren",
                   "AXVisibleRows", "AXHidden", "AXProtectedContent"] as CFArray
@@ -194,7 +186,7 @@ func readWindowAccessibility(pid: pid_t, windowID: CGWindowID, frame: CGRect, in
         var candidates: [(String, String?)] = []
         if textRoles.contains(role) {
             // Read AXValue only after checking the element and its ancestors for secure roles.
-            candidates = [("AXValue", attribute(element, "AXValue") as? String), ("AXTitle", name), ("AXDescription", detail)]
+            candidates = [("AXValue", attr(element, "AXValue") as? String), ("AXTitle", name), ("AXDescription", detail)]
         } else if role == "AXGroup" {
             candidates = [("AXTitle", name)]
         }

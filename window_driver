@@ -2,6 +2,7 @@
 """Build the Swift driver on first use; execute the cached binary."""
 import fcntl
 import hashlib
+import json
 import os
 import platform
 import subprocess
@@ -10,7 +11,17 @@ import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
-sources = [root / name for name in ("WindowDriver.swift", "WindowCapture.swift", "DisplayUIInput.swift",
+# Keep the short CLI form under the same display-session lock as MCP calls.
+if len(sys.argv) == 4 and sys.argv[1] in ("open-panel", "save-panel"):
+    journal = Path.home() / "Library/Application Support/wechat-cua/display-session.json"
+    try:
+        session = json.loads(journal.read_text())["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        sys.exit("Call display_start before using a file panel.")
+    manager = str(root / "display_session")
+    os.execv(manager, [manager, sys.argv[1], session, *sys.argv[2:]])
+sources = [root / name for name in ("WindowDriver.swift", "WindowAX.swift", "FilePanels.swift",
+                                    "WindowCapture.swift", "DisplayUIInput.swift",
                                     "UIRecognition.swift", "DisplayUI.swift")]
 cache = Path.home() / "Library/Caches/wechat-cua/window-driver"
 cache.mkdir(mode=0o700, parents=True, exist_ok=True)

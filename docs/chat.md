@@ -16,15 +16,15 @@
 
 ## 发送文件
 
-1. 在虚拟屏上打开对方聊天窗口。
-2. `attach_file` 传入窗口 ID、标题、文件绝对路径和文件夹图标坐标。
-3. 点击发送。`display_ui` 确认文件卡片出现。
+1. 打开独立聊天窗口，核对 `title` 和 `onDedicatedDisplay`。列表可能重新排序，标题不符就重新定位。
+2. 用 `attach_file` 传入聊天窗口 ID、标题、文件绝对路径和文件夹图标坐标。若系统选文件面板已经打开，用 `windows` 取面板自己的 ID，直接调用 `open_panel(window_id, path)`。
+3. 等 `pickerClosed` 为真，用 `display_ui` 核对收件人和附件预览。只在用户已要求发送时点一次发送，检查新文件卡片。
 
 ## 另存图片或文件
 
 1. 在图片或文件上右键 → 点击「另存为…」。
-2. `save_panel` 传入保存面板 `window_id` 和目标路径。
-3. 检查返回结果中的 `fileCreated`。
+2. 用 `windows` 查找「另存为」面板。即使面板附在聊天窗口下，也要用面板自己的 ID 调用 `save_panel(window_id, path)`。路径须为现有目录中的新文件绝对路径。
+3. `fileCreated` 和 `effectVerified` 都为真表示面板已关闭且文件已生成。结果不明时先检查目标路径和当前窗口，避免重复提交。
 
 ## 语音转写纠错
 

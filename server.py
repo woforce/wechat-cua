@@ -17,7 +17,10 @@ DISPLAY_COMMANDS = {
     "display_status": ["status"],
     "display_stop": ["stop"],
     "attach_file": ["attach-file"],
+    "open_panel": ["open-panel"],
+    "save_panel": ["save-panel"],
 }
+FILE_TOOLS = {"attach_file", "open_panel", "save_panel"}
 READ_ONLY = {"windows", "observe", "ocr", "watch", "display_frame", "display_status", "display_ui"}
 VERSIONS = ("2025-11-25", "2025-06-18")
 INSTRUCTIONS = (
@@ -85,9 +88,12 @@ TOOLS = {
                     "Pass the coordinates of the chat's folder icon and the file's absolute path. "
                     "When pickerClosed is true, call display_ui to check the composer before clicking Send.",
                     {"window_id": WINDOW, "title": TEXT, "path": TEXT, "x": COORD, "y": COORD}),
-    "save_panel": ("Complete an open macOS Save panel (另存为) for a WeChat image or file. "
+    "open_panel": ("Choose one local file in an already open WeChat Open panel or sheet on the dedicated display. "
+                   "Use the picker's own window_id from windows and an absolute file path. Check pickerClosed and the preview.",
+                   {"window_id": WINDOW, "path": TEXT}),
+    "save_panel": ("Complete a WeChat Save panel or sheet (另存为) on the dedicated display. "
                    "Pass the Save panel's window_id and the absolute destination path. "
-                   "The destination file must not already exist.",
+                   "The destination file must not already exist. Check fileCreated and effectVerified.",
                    {"window_id": WINDOW, "path": TEXT}),
     "verify_draft": ("Compare the editor's already selected text with the expected draft in a named chat. "
                      "Temporarily uses the system clipboard only if it starts empty.",
@@ -216,7 +222,7 @@ def tool_call(params, session):
             session["display_target"] = (state["windowID"], state["displayID"], state["name"])
             return {"content": [text_block(state)]}
         command = {"type_text": "text", "open_contacts": "open-contacts", "context_menu": "context-menu",
-                   "focus_composer": "focus-composer", "save_panel": "save-panel",
+                   "focus_composer": "focus-composer",
                    "read_message": "read-message"}.get(name, name)
         display_target = session.get("display_target")
         if name == "key" and args["key"].lower() == "cmd+f" and display_target and args["window_id"] == display_target[0]:
@@ -224,9 +230,9 @@ def tool_call(params, session):
         prefix = [str(DRIVER), command]
         if name in DISPLAY_COMMANDS:
             prefix = [str(DISPLAY_SESSION), *DISPLAY_COMMANDS[name]]
-            if name == "attach_file":
+            if name in FILE_TOOLS:
                 if not display_target:
-                    raise ValueError("Call display_start before attaching a file.")
+                    raise ValueError(f"Call display_start before {name}.")
                 prefix.append(display_target[2])
         elif name in ("verify_draft", "verify_outgoing"):
             prefix = [str(DRIVER.with_name("verify_menu_copy.swift"))]
@@ -235,7 +241,7 @@ def tool_call(params, session):
         # Allow the native watch interval plus process startup and JSON serialization.
         timeout = args["seconds"] + 2 if name == "watch" else 40
         # Let the display manager own the timeout of operations that hold its lock.
-        if name in ("display_stop", "attach_file"):
+        if name == "display_stop" or name in FILE_TOOLS:
             timeout = None
         if name == "display_ui":
             timeout = 60

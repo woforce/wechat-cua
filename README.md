@@ -26,8 +26,9 @@ Main tools:
 - `observe` / `ocr` / `watch` — inspect a specific WeChat window.
 - `click` / `context_menu` / `scroll` / `key` / `type_text` — operate the window.
 - `open_contacts` — select members for a group chat.
-- `attach_file` — send a file from an open chat window.
-- `save_panel` — complete an open `另存为` Save panel with a destination path.
+- `attach_file` — open the picker in a separate chat and select one file for preview.
+- `open_panel` — select one local file in an existing WeChat file picker.
+- `save_panel` — save a file to a new path in an existing WeChat Save panel.
 - `display_stop` — restore the original window position and remove the display.
 
 ## Install the skill
@@ -98,7 +99,9 @@ Start a direct-chat task with:
 7. Verify the outgoing bubble with `context_menu` and `read_message`.
 8. Finish with `display_stop`.
 
-For file sending, use `attach_file` from the same open chat window, then verify the outgoing file card.
+For file sending, check the recipient and attachment preview after `attach_file`, then click Send once and verify the outgoing file card.
+
+Both `open_panel` and `save_panel` handle standalone dialogs and sheets attached to another window. Start the dedicated display first. Pass the panel's own `window_id` from `windows` and an absolute `path`. Check `pickerClosed` and the preview after opening. For saves, check both `fileCreated` and `effectVerified`. The driver never accepts an overwrite prompt.
 
 The full step-by-step procedure is in [`SKILL.md`](./SKILL.md).
 
@@ -140,4 +143,6 @@ Run the offline regression tests from the repository root with Python 3.
 python3 -m unittest discover -s tests -v
 ```
 
-The tests use a simulated window driver for attachments and a temporary voice installation. On macOS, they also run the Swift tools' help and usage checks. They do not send messages or upload audio.
+The offline tests cover command routing, display sessions and a temporary voice installation. On macOS they also check the Swift tools, panel titles and file paths.
+
+To exercise real AppKit dialogs, set `WECHAT_CUA_PANEL_TEST_DISPLAY` to the ID of an unused extended display and run `python3 -m unittest tests.test_panels -v`. This optional test briefly activates a test app and checks both Open and Save as standalone windows and attached sheets. It uses temporary files and leaves WeChat alone.
