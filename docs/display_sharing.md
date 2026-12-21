@@ -27,6 +27,29 @@ assembling its summary. The rest of WeChat continues to run normally.
 The script for this adjustment is `rpc_compat.py`. It reads and writes only the
 arm64 slice of `Contents/Resources/wechat.dylib`.
 
+### How agents should locate the compatibility points
+
+For WeChat 4.2.0.54 / build 270390, `rpc_compat.py` is the canonical locator.
+Its `ADJUSTMENTS` table contains the arm64 slice base, file-relative offsets,
+expected original bytes, replacement bytes, and an idempotence check. A model
+should read that table and run `--dry-run`; the prose above is not enough to
+rediscover the points by itself.
+
+For another build, do not reuse the offsets. Use a binary comparison workflow:
+
+1. Confirm the bundle version and build first. Stop if they differ.
+2. Extract the arm64 slice and search for the two outgoing marker byte
+   sequences recorded in `ADJUSTMENTS.expected_old`.
+3. Disassemble the containing region and follow references to the two summary
+   builders. Map every reference to its enclosing function start.
+4. Verify that each candidate has the exact prologue recorded in
+   `ADJUSTMENTS.expected_old` before considering a replacement.
+5. Keep each replacement reversible, run the script in preview mode first, and
+   stop on any unexpected signature.
+
+The neutral wording is for readability. The deterministic locator is the
+version-locked byte table plus signature verification.
+
 ### How to set it up
 
 Quit WeChat before changing anything.
