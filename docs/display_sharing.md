@@ -12,30 +12,32 @@ Use this only on your own machine, with the account you are allowed to operate.
 4. When a window asks for `NSWindowSharingNone`, it changes it back to `NSWindowSharingReadWrite`.
 5. This makes the main window appear again in screenshots, ScreenCaptureKit captures, OCR, and existing CUA tooling.
 
-## RPC compatibility adjustment
+## Session compatibility adjustment
 
 WeChat 4.2.0.54 includes a periodic client-check routine that can interfere
 with automation workflows. When this routine is triggered, WeChat may
 disconnect the current session, requiring a new sign-in on the phone.
 
-A small compatibility adjustment prevents this routine from interfering.
-The adjustment works by clearing two short constant strings in the app's
-data section and one immediate value in one instruction. The affected code
-path still runs normally — no crashes, no errors, no visible change to the
-user interface. The result is that the session remains stable during
-extended automation sessions.
+The compatibility adjustment keeps the routine harmless while preserving the
+rest of the app. It removes the routine's outgoing identity, prevents that
+identity from being reassembled, and returns before constructing the
+associated event. The rest of WeChat continues to run normally. This avoids
+sending the routine's event over either the dedicated request path or the
+shared key-value reporting path.
 
-The script for this adjustment is `/tmp/wechat_rpc_compat.py`. It reads and
-writes only the arm64 slice of `Contents/Resources/wechat.dylib`.
+The script for this adjustment is `rpc_compat.py`. It reads and writes only the
+arm64 slice of `Contents/Resources/wechat.dylib`.
 
 ### How to set it up
 
 Quit WeChat before changing anything.
 
-1. Save a copy of `Contents/Resources/wechat.dylib` as `wechat.dylib.bak`.
-2. Apply the adjustment:
+1. The script saves a copy of `Contents/Resources/wechat.dylib` as
+   `wechat.dylib.rpc_clean.bak` when it makes the first adjustment.
+2. Preview and apply:
    ```sh
-   python3 /tmp/wechat_rpc_compat.py
+   python3 rpc_compat.py --dry-run
+   python3 rpc_compat.py
    ```
 3. Re-sign the app bundle with [wechattweak](https://github.com/zengtianli/wechattweak):
    ```sh
@@ -47,7 +49,8 @@ Quit WeChat before changing anything.
 ### What to verify
 
 - `open -a WeChat` starts normally.
-- The session stays connected during extended use (no forced sign-out prompts).
+- The session stays connected during extended use and after restarting WeChat.
+- `rpc_compat.py --dry-run` reports every adjustment as already applied.
 - `window_driver windows` shows `sharingState: 1` for the main window.
 - `window_driver observe <window-id>` returns a real image, not a transparent or wallpaper-only frame.
 - `window_driver ocr <window-id>` can read chat names.
@@ -55,7 +58,7 @@ Quit WeChat before changing anything.
 ### How to undo
 
 - Quit WeChat.
-- Restore the saved `wechat.dylib.bak` over `Contents/Resources/wechat.dylib`.
+- Restore the saved `wechat.dylib.rpc_clean.bak` over `Contents/Resources/wechat.dylib`.
 - Re-sign the app bundle with wechattweak.
 - Remove the companion dylib.
 
@@ -73,4 +76,4 @@ Keep the original backup in a safe place. Do not ship the modified app.
   [Rodert/wechat-mac-versions](https://github.com/Rodert/wechat-mac-versions/releases)
   to ensure you get the exact version (4.2.0.54 / build 270390).
 - The official `https://dldir1.qq.com/weqq/mac/WeChat.dmg` may serve a
-  different build number and require different patch offsets.
+  different build number and require different matching offsets.

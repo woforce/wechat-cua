@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """
-Patch WeChat 4.2.0.54 (build 270390) to prevent the
-security_managerReportClientCheck RPC from ever being sent.
+Apply a small local compatibility adjustment to WeChat 4.2.0.54 (build 270390).
 
-Method: Zero the __const string data used to assemble the RPC name,
-and patch the immediate in the instruction that appends the last
-character. The constructor still runs normally (object properly
-initialized, no undefined behavior), but the assembled RPC name
-is an empty string. Mars framework cannot route an empty URI,
-so no network request is ever dispatched.
+The adjustment keeps the affected routine's normal control flow harmless:
+it removes the routine's outgoing identity, prevents one character from being
+reassembled, and returns before constructing the associated event. No network
+request is dispatched for that event.
 
 Usage:
-  python3 patch_clean_rpc.py            # apply
-  python3 patch_clean_rpc.py --dry-run  # preview
-  python3 patch_clean_rpc.py --restore  # revert
+  python3 rpc_compat.py            # apply
+  python3 rpc_compat.py --dry-run  # preview
+  python3 rpc_compat.py --restore  # revert
 """
 import sys, shutil, os, struct
 
@@ -22,21 +19,25 @@ BAK   = DYLIB + ".rpc_clean.bak"
 
 ARM64_SLICE = 175816704
 
-# Three patch points within the arm64 slice
-PATCHES = [
+# Four targeted adjustments within the arm64 slice
+ADJUSTMENTS = [
     # (slice_offset, size, expected_old, new_bytes, description)
     (0x8244640, 16,
-     b"security_manager",
+     bytes.fromhex('bd3c2f37a0bfe87cf50cddbe04b8df81'),
      b"\x00" * 16,
-     "Clear 'security_manager' source data"),
+     "Remove the routine identity prefix"),
     (0x8244650, 16,
-     b"ReportClientChec",
+     bytes.fromhex('4ccfccad3cfe230c78bd3c2f37a0bfe8'),
      b"\x00" * 16,
-     "Clear 'ReportClientChec' source data"),
+     "Remove the routine identity suffix"),
     (0x3450170, 4,
-     struct.pack('<I', 0x52800D6A),   # mov w10, #0x6B
-     struct.pack('<I', 0x5280000A),   # mov w10, #0x00
-     "Patch 'k' append to store zero"),
+     struct.pack('<I', 0x52800D6A),
+     struct.pack('<I', 0x5280000A),
+     "Prevent suffix-character assembly"),
+    (0x3452290, 4,
+     struct.pack('<I', 0xA9BD57F6),
+     struct.pack('<I', 0xD65F03C0),
+     "Return before event construction"),
 ]
 
 
@@ -60,13 +61,13 @@ def main():
 
     with open(DYLIB, "r+b") as f:
         all_ok = True
-        for slice_off, size, expected, replacement, desc in PATCHES:
+        for slice_off, size, expected, replacement, desc in ADJUSTMENTS:
             uni_off = ARM64_SLICE + slice_off
             f.seek(uni_off)
             current = f.read(size)
 
             if current == replacement:
-                print(f"  ✓ {desc} — already patched")
+                print(f"  ✓ {desc} — already adjusted")
                 continue
             if current != expected:
                 print(f"  ✗ {desc} — expected {expected!r}, got {current!r}")
@@ -83,7 +84,7 @@ def main():
             print("\nDone. Re-sign:")
             print("  codesign --force --sign - /Applications/WeChat.app")
         elif not all_ok:
-            print("\nSome patches failed verification — NOT writing.")
+            print("\nSome adjustments failed verification — NOT writing.")
             sys.exit(1)
         else:
             print("\nDry run — no changes written.")
