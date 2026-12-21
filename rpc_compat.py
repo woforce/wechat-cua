@@ -37,7 +37,11 @@ ADJUSTMENTS = [
     (0x3452290, 4,
      struct.pack('<I', 0xA9BD57F6),
      struct.pack('<I', 0xD65F03C0),
-     "Return before event construction"),
+     "Return before the client-check event"),
+    (0x345185c, 4,
+     struct.pack('<I', 0xA9BD57F6),
+     struct.pack('<I', 0xD65F03C0),
+     "Return before the activity-status event"),
 ]
 
 

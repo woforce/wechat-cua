@@ -18,12 +18,14 @@ WeChat 4.2.0.54 includes a periodic client-check routine that can interfere
 with automation workflows. When this routine is triggered, WeChat may
 disconnect the current session, requiring a new sign-in on the phone.
 
-The compatibility adjustment keeps the routine harmless while preserving the
-rest of the app. It removes the routine's outgoing identity, prevents that
-identity from being reassembled, and returns before constructing the
-associated event. The rest of WeChat continues to run normally. This avoids
-sending the routine's event over either the dedicated request path or the
-shared key-value reporting path.
+The compatibility adjustment keeps two related event builders harmless while
+preserving the rest of the app. One covers the periodic client-check routine.
+The other covers an activity-status event that can describe automation and
+screen-capture state. For each builder, the adjustment removes the routine's
+outgoing identity where needed and returns before constructing the associated
+event. The rest of WeChat continues to run normally. This avoids sending those
+events over either the dedicated request path or the shared key-value
+reporting path.
 
 The script for this adjustment is `rpc_compat.py`. It reads and writes only the
 arm64 slice of `Contents/Resources/wechat.dylib`.
