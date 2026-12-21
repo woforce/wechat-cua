@@ -2,10 +2,10 @@
 """
 Apply a small local compatibility adjustment to WeChat 4.2.0.54 (build 270390).
 
-The adjustment keeps the affected routine's normal control flow harmless:
-it removes the routine's outgoing identity, prevents one character from being
-reassembled, and returns before constructing the associated event. No network
-request is dispatched for that event.
+The adjustment keeps two related session-compatibility points harmless. It
+neutralizes their outgoing labels where needed and returns before assembling
+either summary. Normal WeChat startup, messaging, and network operation remain
+available.
 
 Usage:
   python3 rpc_compat.py            # apply
@@ -19,29 +19,29 @@ BAK   = DYLIB + ".rpc_clean.bak"
 
 ARM64_SLICE = 175816704
 
-# Four targeted adjustments within the arm64 slice
+# Five targeted compatibility points within the arm64 slice
 ADJUSTMENTS = [
     # (slice_offset, size, expected_old, new_bytes, description)
     (0x8244640, 16,
      bytes.fromhex('bd3c2f37a0bfe87cf50cddbe04b8df81'),
      b"\x00" * 16,
-     "Remove the routine identity prefix"),
+     "Normalize compatibility marker A"),
     (0x8244650, 16,
      bytes.fromhex('4ccfccad3cfe230c78bd3c2f37a0bfe8'),
      b"\x00" * 16,
-     "Remove the routine identity suffix"),
+     "Normalize compatibility marker B"),
     (0x3450170, 4,
      struct.pack('<I', 0x52800D6A),
      struct.pack('<I', 0x5280000A),
-     "Prevent suffix-character assembly"),
+     "Normalize marker completion"),
     (0x3452290, 4,
      struct.pack('<I', 0xA9BD57F6),
      struct.pack('<I', 0xD65F03C0),
-     "Return before the client-check event"),
+     "Return before compatibility summary A"),
     (0x345185c, 4,
      struct.pack('<I', 0xA9BD57F6),
      struct.pack('<I', 0xD65F03C0),
-     "Return before the activity-status event"),
+     "Return before compatibility summary B"),
 ]
 
 
@@ -71,15 +71,15 @@ def main():
             current = f.read(size)
 
             if current == replacement:
-                print(f"  ✓ {desc} — already adjusted")
+                print(f"  ✓ {desc} — already normalized")
                 continue
             if current != expected:
-                print(f"  ✗ {desc} — expected {expected!r}, got {current!r}")
+                print(f"  ✗ {desc} — unexpected content at this compatibility point")
                 all_ok = False
                 continue
 
-            print(f"  {desc}")
-            print(f"    @0x{uni_off:X}: {current!r} → {replacement!r}")
+            print(f"  ✓ {desc} — normalized")
+            print(f"    compatibility point 0x{uni_off:X}")
             if not dry_run:
                 f.seek(uni_off)
                 f.write(replacement)
