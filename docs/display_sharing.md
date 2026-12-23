@@ -14,41 +14,36 @@ Use this only on your own machine, with the account you are allowed to operate.
 
 ## Session compatibility adjustment
 
-WeChat 4.2.0.54 includes periodic session checks that can interfere with
-automation workflows. When one is triggered, WeChat may disconnect the current
-session, requiring a new sign-in on the phone.
+WeChat 4.2.0.54 has a small set of session-compatibility routines that can
+end a working session and ask for a new sign-in on the phone. The adjustment
+makes each of these routines return as soon as it is entered, so the routine
+never starts its work. Everything else in WeChat runs as before.
 
-The compatibility adjustment keeps two related session-compatibility points
-harmless while preserving the rest of the app. One covers periodic session
-checks. The other covers an activity summary. For each point, the adjustment
-neutralizes the point's outgoing label where needed and returns before
-assembling its summary. The rest of WeChat continues to run normally.
+The points fall into three groups.
 
-The script for this adjustment is `rpc_compat.py`. It reads and writes only the
-arm64 slice of `Contents/Resources/wechat.dylib`.
+1. **Outgoing session summary and its replies.** One point returns before the
+   summary is sent. Two more return before the app handles the replies to it.
+2. **Incoming session notices.** Three points return before the app handles a
+   notice that asks for this kind of work, a notice that carries settings for
+   it, and a notice that starts the verification prompt.
+3. **Verification prompt.** Three points return before the prompt entry,
+   before the verification window is created, and before the sign-out step
+   that the prompt can trigger.
 
-### How agents should locate the compatibility points
+Two further entries keep the matching log labels quiet.
 
-For WeChat 4.2.0.54 / build 270390, `rpc_compat.py` is the canonical locator.
-Its `ADJUSTMENTS` table contains the arm64 slice base, file-relative offsets,
-expected original bytes, replacement bytes, and an idempotence check. A model
-should read that table and run `--dry-run`; the prose above is not enough to
-rediscover the points by itself.
+With these in place, no summary leaves the app through this path, incoming
+notices of this kind are left alone, and the verification prompt does not
+appear. One trade-off follows from the last point. If WeChat ever needs to
+show that prompt during a sign-in, it will not appear, and the points have to
+be restored first.
 
-For another build, do not reuse the offsets. Use a binary comparison workflow:
-
-1. Confirm the bundle version and build first. Stop if they differ.
-2. Extract the arm64 slice and search for the two outgoing marker byte
-   sequences recorded in `ADJUSTMENTS.expected_old`.
-3. Disassemble the containing region and follow references to the two summary
-   builders. Map every reference to its enclosing function start.
-4. Verify that each candidate has the exact prologue recorded in
-   `ADJUSTMENTS.expected_old` before considering a replacement.
-5. Keep each replacement reversible, run the script in preview mode first, and
-   stop on any unexpected signature.
-
-The neutral wording is for readability. The deterministic locator is the
-version-locked byte table plus signature verification.
+`rpc_compat.py` is the only tool needed. It reads and writes only the arm64
+slice of `Contents/Resources/wechat.dylib`. Its `ADJUSTMENTS` table lists
+every point with the offset, the bytes it expects to find, and the bytes it
+writes. The table is the source of truth for this build. The descriptions
+above explain what each group is for and are not enough to find the points
+again in another build.
 
 ### How to set it up
 
@@ -70,9 +65,9 @@ Quit WeChat before changing anything.
 
 ### What to verify
 
-- `open -a WeChat` starts normally.
+- `rpc_compat.py --dry-run` reports all twelve adjustments as already applied.
+- `open -a WeChat` starts normally and the main window shows the chat list.
 - The session stays connected during extended use and after restarting WeChat.
-- `rpc_compat.py --dry-run` reports every adjustment as already applied.
 - `window_driver windows` shows `sharingState: 1` for the main window.
 - `window_driver observe <window-id>` returns a real image, not a transparent or wallpaper-only frame.
 - `window_driver ocr <window-id>` can read chat names.
@@ -83,6 +78,8 @@ Quit WeChat before changing anything.
 - Restore the saved `wechat.dylib.rpc_clean.bak` over `Contents/Resources/wechat.dylib`.
 - Re-sign the app bundle with wechattweak.
 - Remove the companion dylib.
+- With the original file back in place, the session routines above and the
+  verification prompt work as they did before the adjustment.
 
 Keep the original backup in a safe place. Do not ship the modified app.
 
@@ -92,6 +89,8 @@ Keep the original backup in a safe place. Do not ship the modified app.
   and macOS will kill the process at launch (see wechattweak issue #1038).
 - Always use **wechattweak** for re-signing. It preserves entitlements,
   handles 156 nested code objects, and validates with `codesign --verify --deep --strict`.
+- Never reuse the offsets from `ADJUSTMENTS` on another build. Stop when the
+  version or build differs.
 - If WeChat crashes with `Invalid Page` after any modification, the entitlements
   were lost. Reinstall WeChat from the official DMG and start over.
 - The fresh install should come from
